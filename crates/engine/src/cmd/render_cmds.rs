@@ -239,9 +239,22 @@ impl Rng {
     }
 }
 
-/// Only these keys; anything else is a typo the caller should hear about.
+/// The render commands that draw on a layer of their own (`newLayer` is on by default): Starfield,
+/// Starburst and Bokeh. They never edit a targeted mask or channel, so they run whatever the
+/// active layer is (adjustment, fill, group, type, smart object) and neither the shell nor the
+/// engine adds a Channels-panel `"target"` to them.
+pub const OWN_LAYER_RENDERERS: &[&str] = &["filter.render.starfield", "filter.render.starburst", "filter.render.bokeh"];
+
+/// Whether command `id` draws on a new layer of its own (see [`OWN_LAYER_RENDERERS`]).
+pub fn draws_own_layer(id: &str) -> bool {
+    OWN_LAYER_RENDERERS.contains(&id)
+}
+
+/// Only these keys; anything else is a typo the caller should hear about. `"target"` (the
+/// Channels-panel target an older shell or a recorded action adds to every `filter.*` command)
+/// is accepted and ignored: these renderers draw on a layer of their own.
 fn only(cmd: &str, p: &Value, keys: &[&str]) -> Result<()> {
-    if let Some(k) = p.as_object().and_then(|o| o.keys().find(|k| !keys.contains(&k.as_str()))) {
+    if let Some(k) = p.as_object().and_then(|o| o.keys().find(|k| k.as_str() != "target" && !keys.contains(&k.as_str()))) {
         return Err(EngineError::Other(format!("{cmd}: unknown parameter `{k}` (takes {})", keys.join(", "))));
     }
     if !p.is_object() && !p.is_null() {
@@ -378,7 +391,15 @@ struct Burst {
     colour: Option<[f32; 4]>,
 }
 
-fn bursts(cmd: &str, p: &Value) -> Result<Vec<Burst>> {
+/// The Starburst points: `points`, or without it (Filter > Render > Starburst's dialog) one star
+/// of `size` in the middle of the selection, else of the canvas.
+fn bursts(cmd: &str, s: &Session, p: &Value) -> Result<Vec<Burst>> {
+    if p.get("points").is_none_or(Value::is_null) {
+        let st = s.active().ok_or(EngineError::NoDocument)?;
+        let area = st.doc.selection.as_ref().map(|sel| sel.content_bounds()).filter(|r| !r.is_empty()).unwrap_or_else(|| st.doc.bounds());
+        let centre = ((area.x0 as f32 + area.x1 as f32) / 2.0, (area.y0 as f32 + area.y1 as f32) / 2.0);
+        return Ok(vec![Burst { x: centre.0, y: centre.1, size: number(cmd, p, "size", 4.0, 0.5, 500.0)?, ray: None, angle: None, colour: None }]);
+    }
     let Some(points) = p.get("points").and_then(Value::as_array).filter(|a| !a.is_empty()) else {
         return Err(EngineError::Other(format!("{cmd}: `points` must be a non-empty list of {{\"x\", \"y\", \"size\"}} in pixels")));
     };
@@ -408,16 +429,21 @@ fn bursts(cmd: &str, p: &Value) -> Result<Vec<Burst>> {
 /// `filter.render.starburst`: twinkling stars with soft, tapering rays.
 fn run_starburst(s: &mut Session, p: &Value) -> Result<Value> {
     const CMD: &str = "filter.render.starburst";
-    only(CMD, p, &["points", "rays", "rayLength", "taper", "color", "glow", "angle", "newLayer", "layer"])?;
-    let points = bursts(CMD, p)?;
+    only(CMD, p, &["points", "size", "rays", "rayLength", "taper", "color", "glow", "angle", "newLayer", "layer"])?;
+    let points = bursts(CMD, s, p)?;
+    // A number, or the dialog's choice ("4", "6", "8").
     let rays = match p.get("rays") {
         None | Some(Value::Null) => 4,
-        Some(v) => match v.as_u64() {
+        Some(v) => match v.as_u64().or_else(|| v.as_str().and_then(|t| t.trim().parse().ok())) {
             Some(n @ (4 | 6 | 8)) => n as usize,
             _ => return Err(EngineError::Other(format!("{CMD}: `rays` must be 4, 6 or 8, got {v}"))),
         },
     };
-    let ray_length = p.get("rayLength").map(|_| number(CMD, p, "rayLength", 30.0, 1.0, 5_000.0)).transpose()?;
+    // 0 (the dialog's default) is the same as leaving it out: 8 x each star's size.
+    let ray_length = match p.get("rayLength") {
+        None | Some(Value::Null) => None,
+        Some(_) => Some(number(CMD, p, "rayLength", 0.0, 0.0, 5_000.0)?).filter(|l| *l >= 1.0),
+    };
     let taper = number(CMD, p, "taper", 0.85, 0.0, 1.0)?;
     let glow = number(CMD, p, "glow", 0.5, 0.0, 1.0)?;
     let angle = number(CMD, p, "angle", 0.0, -360.0, 360.0)?;
@@ -537,30 +563,30 @@ pub fn specs() -> Vec<CommandSpec> {
         },
         CommandSpec {
             id: "filter.render.starfield",
-            label: "Starfield",
-            menu: &[],
+            label: "Starfield…",
+            menu: &["Filter", "Render"],
             shortcut: None,
-            params: r##"{"density":0..20000=600 (stars per megapixel),"sizeRange":[min,max]=[0.4,2.2] (radius px, 0.1..50),"brightness":0..2=1,"color":color? (default: white with a few blue and warm stars),"seed":u32=0,"region":{"x","y","width","height"}?,"newLayer":bool=true} → {layer,newLayer,bounds,primitives,stars,seed} (draws on a new Screen layer unless newLayer is false; many faint small stars, few bright ones, the bigger ones with a glow)"##,
+            params: r##"{"density":0..20000=600,"sizeRange":[min,max]=[0.4,2.2],"brightness":0..2=1,"color":color,"seed":u32=0,"region":{"x","y","width","height"}?,"newLayer":bool=true} → {layer,newLayer,bounds,primitives,stars,seed} (density: stars per megapixel; sizeRange: star radius in px, 0.1..50; color: default white with a few blue and warm stars; draws on a new Screen layer unless newLayer is false, whatever layer is active; many faint small stars, few bright ones, the bigger ones with a glow; a Channels-panel `target` is ignored)"##,
             enabled: has_doc,
             run: run_starfield,
             journal: true,
         },
         CommandSpec {
             id: "filter.render.starburst",
-            label: "Starburst",
-            menu: &[],
+            label: "Starburst…",
+            menu: &["Filter", "Render"],
             shortcut: None,
-            params: r##"{"points":[{"x":px,"y":px,"size":0.5..500=4,"rayLength":px?,"angle":deg?,"color":color?}] (1..1000),"rays":4|6|8=4,"rayLength":1..5000=8×size,"taper":0..1=0.85 (how far the rays narrow),"glow":0..1=0.5,"angle":-360..360=0,"color":color="#ffffff","newLayer":bool=true} → {layer,newLayer,bounds,primitives,points,rays} (twinkle stars whose rays narrow and fade to nothing instead of ending in a hard plus sign; with 8 rays the diagonals are shorter; a new Screen layer unless newLayer is false)"##,
+            params: r##"{"points":[{"x":px,"y":px,"size":0.5..500=4,"rayLength":px?,"angle":deg?,"color":color?}]?,"size":0.5..500=4,"rays":"4|6|8"="4","rayLength":0..5000=0,"taper":0..1=0.85,"glow":0..1=0.5,"angle":-360..360=0,"color":color=#ffffff,"newLayer":bool=true} → {layer,newLayer,bounds,primitives,points,rays} (points: 1..1000 stars in px; without points, one star of `size` in the middle of the selection or canvas; rays: 4, 6 or 8; rayLength: px, 0 means 8 x each star's size; taper: how far the rays narrow; twinkle stars whose rays narrow and fade to nothing instead of ending in a hard plus sign; with 8 rays the diagonals are shorter; a new Screen layer unless newLayer is false, whatever layer is active; a Channels-panel `target` is ignored)"##,
             enabled: has_doc,
             run: run_starburst,
             journal: true,
         },
         CommandSpec {
             id: "filter.render.bokeh",
-            label: "Bokeh",
-            menu: &[],
+            label: "Bokeh…",
+            menu: &["Filter", "Render"],
             shortcut: None,
-            params: r##"{"count":0..5000=40,"sizeRange":[min,max] (radius px, 1..2000; default 1.5% to 6% of the short side),"softness":0..1=0.3,"colors":[color,…]=warm, blue and pink (1..64),"opacity":0..1=0.35,"seed":u32=0,"region":{"x","y","width","height"}?,"newLayer":bool=true} → {layer,newLayer,bounds,primitives,discs,seed} (soft out-of-focus discs with a slightly brighter rim, on a new Screen layer unless newLayer is false)"##,
+            params: r##"{"count":0..5000=40,"sizeRange":[min,max]?,"softness":0..1=0.3,"colors":[color,…]?,"opacity":0..1=0.35,"seed":u32=0,"region":{"x","y","width","height"}?,"newLayer":bool=true} → {layer,newLayer,bounds,primitives,discs,seed} (sizeRange: disc radius in px, 1..2000, default 1.5% to 6% of the short side; colors: 1..64, default warm, blue and pink; soft out-of-focus discs with a slightly brighter rim, on a new Screen layer unless newLayer is false, whatever layer is active; a Channels-panel `target` is ignored)"##,
             enabled: has_doc,
             run: run_bokeh,
             journal: true,
@@ -768,6 +794,12 @@ mod tests {
         let r = s.execute("filter.render.bokeh", json!({"region": {"x": 0, "y": 0, "width": 40, "height": 40}, "sizeRange": [2, 4]})).unwrap();
         let b = r["bounds"].as_array().unwrap();
         assert!(b[2].as_i64().unwrap() <= 40 + 4 + 3, "{r}");
+        // Starburst without points (the Filter > Render dialog): one star in the middle of the
+        // canvas, `rays` as the dialog's text, `rayLength` 0 for the default length.
+        let r = s.execute("filter.render.starburst", json!({"size": 3, "rays": "6", "rayLength": 0})).unwrap();
+        assert_eq!((r["points"].as_u64(), r["rays"].as_u64()), (Some(1), Some(6)), "{r}");
+        let b: Vec<i64> = r["bounds"].as_array().unwrap().iter().map(|v| v.as_i64().unwrap()).collect();
+        assert!(b[0] < 80 && b[2] > 80 && b[1] < 60 && b[3] > 60, "around the centre (80, 60): {r}");
         // On the active layer when asked.
         let before = s.active().unwrap().doc.layers.len();
         assert_eq!(s.execute("filter.render.starfield", json!({"newLayer": false})).unwrap()["newLayer"], false);
@@ -781,8 +813,10 @@ mod tests {
             ("filter.render.starfield", json!({"color": "red"})),
             ("filter.render.starfield", json!({"seed": -3})),
             ("filter.render.starfield", json!({"densty": 5})),
-            ("filter.render.starburst", json!({})),
+            ("filter.render.starburst", json!({"points": "here"})),
             ("filter.render.starburst", json!({"points": []})),
+            ("filter.render.starburst", json!({"rays": "five"})),
+            ("filter.render.starburst", json!({"rayLength": -1})),
             ("filter.render.starburst", json!({"points": [{"x": 1}]})),
             ("filter.render.starburst", json!({"points": [{"x": 1, "y": 1}], "rays": 5})),
             ("filter.render.starburst", json!({"points": vec![json!({"x": 1, "y": 1}); 1001]})),
@@ -795,6 +829,70 @@ mod tests {
             let layers = s.active().unwrap().doc.layers.len();
             assert!(s.execute(id, bad.clone()).is_err(), "{id} {bad}");
             assert_eq!(s.active().unwrap().doc.layers.len(), layers, "{id} {bad}: a refused call adds nothing");
+        }
+    }
+
+    /// B1 (bridge mode): the shell and the engine add the Channels-panel `"target"` to filters.
+    /// Starfield, Starburst and Bokeh draw on a layer of their own, so they take no target from
+    /// either, accept and ignore one a caller passes, and run with any kind of layer active.
+    #[test]
+    fn own_layer_renderers_run_from_any_active_layer_and_ignore_a_target() {
+        use crate::channel_cmds::ChannelTarget;
+        let calls = [
+            ("filter.render.starfield", json!({"density": 2000, "seed": 2})),
+            ("filter.render.starburst", json!({"points": [{"x": 40, "y": 30, "size": 3}]})),
+            ("filter.render.bokeh", json!({"count": 10, "seed": 1})),
+        ];
+        for id in OWN_LAYER_RENDERERS {
+            assert!(!crate::channel_cmds::follows_target(id), "{id}: the shell adds no target");
+            assert!(!crate::channel_cmds::follows_filter_mask(id), "{id}");
+        }
+        // How each kind of active layer is made.
+        type Make = fn(&mut Session);
+        let kinds: [(&str, Make); 7] = [
+            ("pixel", |_s| {}),
+            ("adjustment", |s| {
+                s.execute("layer.newAdjustmentLayer.invert", json!({})).unwrap();
+            }),
+            ("fill", |s| {
+                s.execute("layer.newFillLayer.solidColor", json!({"color": "#204080"})).unwrap();
+            }),
+            ("group", |s| {
+                s.execute("layer.new.group", json!({})).unwrap();
+            }),
+            ("text", |s| {
+                s.execute("type.create", json!({"x": 8, "y": 30, "text": "Hi", "size": 14})).unwrap();
+            }),
+            ("smart object", |s| {
+                s.execute("edit.fill", json!({"contents": "color", "color": "#808080"})).unwrap();
+                s.execute("layer.smartObjects.convertToSmartObject", json!({})).unwrap();
+            }),
+            ("adjustment, its mask targeted", |s| {
+                s.execute("layer.newAdjustmentLayer.invert", json!({})).unwrap();
+                s.active_mut().unwrap().channel_view.target = ChannelTarget::LayerMask;
+            }),
+        ];
+        for (id, params) in &calls {
+            for (kind, make) in &kinds {
+                for target in [None, Some(json!("mask")), Some(json!("filterMask")), Some(json!({"channel": 0}))] {
+                    let mut s = session(8);
+                    make(&mut s);
+                    let mut p = params.clone();
+                    if let Some(t) = &target {
+                        p["target"] = t.clone();
+                    }
+                    let before = s.active().unwrap().doc.layers.len();
+                    let all_before = s.active().unwrap().doc.walk().len();
+                    let r = s.execute(id, p.clone()).unwrap_or_else(|e| panic!("{id} on a {kind} layer with {p}: {e}"));
+                    assert_eq!(r["newLayer"], true, "{id} on {kind}");
+                    let st = s.active().unwrap();
+                    assert_eq!(st.doc.walk().len(), all_before + 1, "{id} on {kind} {target:?}: exactly one new layer");
+                    assert!(st.doc.layers.len() >= before, "{id} on {kind}");
+                    let new = st.doc.layer(st.active_layer.unwrap()).unwrap();
+                    assert_eq!(new.blend, magicpic_color::BlendMode::Screen, "{id} on {kind}");
+                    assert!(matches!(new.content, LayerContent::Raster(_)), "{id} on {kind}");
+                }
+            }
         }
     }
 
@@ -823,5 +921,58 @@ mod tests {
         // The core is still there.
         let px = magicpic_compose::flatten(&s.active().unwrap().doc).px.clone();
         assert!(px[60 * 400 + 80][0] > 0.5, "the flare's core");
+    }
+
+    /// B2: Lens Flare `ghosts: false, halo: false` leaves the core and its streaks: on black,
+    /// nothing is lit farther than the core radius (1.2 x brightness flare units, 1/800 of the
+    /// width each) from the centre but along the 105 mm Prime's spike (its one streak, at 96.4
+    /// degrees), for every lens with a single centre and several brightnesses. With the halo the
+    /// thin ring lights pixels out there.
+    #[test]
+    fn lens_flare_without_ghosts_or_halo_lights_nothing_beyond_the_core() {
+        let (w, h) = (400usize, 300usize);
+        for lens in ["zoom", "prime35", "prime105"] {
+            for brightness in [60.0f32, 100.0, 150.0] {
+                let lit_beyond = |halo: bool| {
+                    let mut s = Session::new();
+                    s.execute("file.new", json!({"width": w, "height": h, "background": "black"})).unwrap();
+                    s.execute(
+                        "filter.render.lensFlare",
+                        json!({"centerX": 0.5, "centerY": 0.5, "brightness": brightness, "lens": lens, "ghosts": false, "halo": halo}),
+                    )
+                    .unwrap();
+                    let px = magicpic_compose::flatten(&s.active().unwrap().doc).px.clone();
+                    let radius = magicpic_algo::lens_flare_core_radius(brightness) * w as f32 / 800.0;
+                    let (cx, cy) = (w as f32 / 2.0, h as f32 / 2.0);
+                    let mut beyond = 0usize;
+                    let mut centre = 0.0f32;
+                    for (i, p) in px.iter().enumerate() {
+                        let d = ((i % w) as f32 + 0.5 - cx).hypot((i / w) as f32 + 0.5 - cy);
+                        // Distance across the 105 mm Prime's spike, through the centre.
+                        let (sin, cos) = 96.391f32.to_radians().sin_cos();
+                        let across = (-((i % w) as f32 + 0.5 - cx) * sin + ((i / w) as f32 + 0.5 - cy) * cos).abs();
+                        let on_spike = lens == "prime105" && across < 8.0;
+                        if d > radius + 1.5 && !on_spike && p[..3].iter().any(|c| *c > 1.0 / 255.0) {
+                            beyond += 1;
+                        }
+                        if d < 2.0 {
+                            centre = centre.max(p[0]);
+                        }
+                    }
+                    (beyond, centre)
+                };
+                let (beyond, centre) = lit_beyond(false);
+                assert_eq!(beyond, 0, "{lens} at {brightness}%: {beyond} pixels lit beyond the core without ghosts or halo");
+                assert!(centre > 0.5, "{lens} at {brightness}%: the core is still drawn ({centre})");
+                if lens == "zoom" && brightness >= 100.0 {
+                    assert!(lit_beyond(true).0 > 500, "{lens} at {brightness}%: with the halo its ring lights the frame");
+                }
+            }
+        }
+        // The halo is on by default, and stored params without it keep it.
+        let Some(magicpic_algo::FilterParams::LensFlare { halo, ghosts, .. }) = crate::filters::params_for("filter.render.lensFlare", &json!({})) else {
+            panic!("Lens Flare params")
+        };
+        assert!(halo && ghosts);
     }
 }

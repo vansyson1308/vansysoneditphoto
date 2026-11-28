@@ -128,7 +128,9 @@ output: [agent-setup.md, step 1](agent-setup.md#1-install)). Then go on with
   and deleting the old launcher. Do that only once no client is registered with the old program,
   or its servers stop working.
 - **A client was registered before:** run `mcp register` for it again, so it runs
-  `~/.magicpic/bin/magicpic-cli`. For Claude Desktop use `--restart` (step 3 of the quick path).
+  `~/.magicpic/bin/magicpic-cli`. For Claude Desktop use `--restart` (step 3 of the quick path);
+  the person gets a desktop notification when Claude Desktop has restarted with the new servers,
+  or when the helper gave up waiting.
   Then check with `doctor`: no `problems`, and `"thisCli": true` for every registered server and
   every entry of `runningServers`.
 

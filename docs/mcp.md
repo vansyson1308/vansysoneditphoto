@@ -149,9 +149,11 @@ protocol messages. For `serve`, explicit credential flags require `--port` (or
 ## Tools and resources
 
 - **Which document.** `command_run`, `command_batch`, `doc_inspect`, `render_preview`,
-  `doc_render_preview`, `doc_histogram`, `doc_save` and `doc_export` take `document`: a tab index
-  (`1`, or `{"index": 1}`) or a document id (`{"id": 12}`), both from `session_list` or
-  `doc_open`. The id stays the same while the document is open; an index moves when tabs close.
+  `doc_render_preview`, `doc_histogram`, `doc_save`, `doc_export` and `doc_close` take
+  `document`, in any of these forms: a tab index (`1`), the same as a numeric string (`"1"`, as
+  some clients send numbers), `{"index": 1}`, or a document id (`{"id": 12}`), both from
+  `session_list` or `doc_open`. Anything else is refused with an error that lists these forms.
+  The id stays the same while the document is open; an index moves when tabs close.
   In bridge mode the tab comes to the front first, as Window › <document> does (`doc_select`
   does only that), and it stays active. `document` cannot be combined with `wait: false`.
   `doc_open` returns `index` and `id` in both modes.
@@ -186,6 +188,9 @@ protocol messages. For `serve`, explicit credential flags require `--port` (or
   `p99.9`. Transparent pixels are left out of the colour channels. The engine command is
   `document.histogram`.
 - `doc_inspect`: layer tree, history and selection; an empty session returns `document:null`.
+  An adjustment layer reports `adjustment: {kind, params}`; a Color Lookup layer's params name
+  its table: `lut` (a built-in look's id such as `"dreamy"`, or `"none"`), or `fileName` for a
+  loaded `.cube` / `.3dl` / `.look`.
   Every layer (including groups and nested children) reports raster-only `hasMask`,
   `hasVectorMask` for vector mask presence, and `vectorMaskEnabled` (`true`/`false` when
   present, `null` when absent). A disabled vector mask still has `hasVectorMask:true`.
@@ -214,6 +219,17 @@ protocol messages. For `serve`, explicit credential flags require `--port` (or
   `pcraftFullComposite` answers, and `document`. They apply to that save only; preferences are
   not changed. `format` must agree with the path's extension (the app picks the format from
   it). `dpxBits` and `pdfSpotPlates` stay headless-only and are refused before anything is sent.
+- `doc_close`: closes a document (the active one, or `index` / `document`) in either mode, and
+  never opens or leaves a dialog. `discard: true` closes it without saving. In bridge mode,
+  without `discard`, a document with unsaved changes stays open and the call fails with
+  `{"error": "unsaved changes", "document": {index, id, name}, "hint": "pass discard:true or
+  doc_save first"}`; headless mode discards by default. Returns `{closed: {index, id, name},
+  active, documents}`, the compact session.
+- **A modal in the way.** In bridge mode a call that runs into a modal dialog (an unsaved-changes
+  prompt, a filter dialog someone left open) fails with the dialog in its error: its `id`,
+  `kind`, `title`, the `choices` it takes and how to answer it, for example `control_call
+  ui.dialog.confirm {"dialog": "discard", "choice": "dontSave"}` or `ui.dialog.cancel`. The
+  control reply also carries it as `dialog`. No `ui_inspect` is needed first.
 - `ui_inspect` and `ui_screenshot`: live app state/window in bridge mode.
 
 Existing document/session/job/UI tools remain listed, including the documented

@@ -549,6 +549,25 @@ pub(crate) fn run_helper(h: Helper<'_>) -> Outcome {
     }
 }
 
+/// The desktop notification for how the helper ended (ASCII): on success, on an unconfirmed
+/// restart, and when it gave up or failed. None when another helper took over.
+pub(crate) fn notice(outcome: &Outcome, timeout: Duration) -> Option<(&'static str, String)> {
+    let fix = "Run: magicpic-cli mcp register --client claude-desktop --restart, then quit Claude Desktop from its tray icon.";
+    match outcome {
+        Outcome::Reopened => Some(("MagicPic is ready in Claude Desktop", "Claude Desktop restarted with the new MagicPic servers.".into())),
+        Outcome::WrittenUnconfirmed => Some(("MagicPic: open Claude Desktop", "The MagicPic servers are registered. Open Claude Desktop to load them.".into())),
+        Outcome::GaveUp => Some((
+            "MagicPic: Claude Desktop was not restarted",
+            format!("Claude Desktop kept running for {} min, so the new servers were not registered. {fix}", timeout.as_secs().div_ceil(60)),
+        )),
+        Outcome::Failed(e) => {
+            let e: String = e.chars().take(120).map(|c| if c.is_ascii() { c } else { '?' }).collect();
+            Some(("MagicPic: registration failed", format!("{e}. {fix}")))
+        }
+        Outcome::Superseded => None,
+    }
+}
+
 /// How long `--restart` waits.
 fn wait_limit(a: &crate::args::ClientArgs) -> Duration {
     match (a.wait_minutes, a.timeout) {
@@ -601,6 +620,14 @@ fn helper_main(a: &crate::args::ClientArgs, paths: &[PathBuf], entries: Option<&
             let _ = pending::save(&home, &p);
         }
     };
+    // Tell the person too (B6): the agent's call returned long ago.
+    if let Some((title, body)) = notice(&outcome, timeout) {
+        match crate::notify::show(title, &body) {
+            Ok(true) => log_line(&log_path, "showed a desktop notification"),
+            Ok(false) => {}
+            Err(e) => log_line(&log_path, &format!("could not show a desktop notification: {e}")),
+        }
+    }
     match outcome {
         Outcome::Reopened | Outcome::WrittenUnconfirmed => {
             if pending::load(&home).is_some_and(|p| Some(&p.id) == id.as_ref()) {
@@ -926,6 +953,25 @@ pub(crate) fn status(a: &StatusArgs, out: &mut dyn Write) -> Result {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// B6: the person hears how the detached helper ended: success, an unconfirmed restart, and
+    /// giving up or failing with the command that fixes it, in ASCII. A superseded helper is quiet.
+    #[test]
+    fn the_helper_notifies_on_success_and_on_giving_up() {
+        let wait = Duration::from_secs(3600);
+        let (title, body) = notice(&Outcome::Reopened, wait).unwrap();
+        assert!(title.contains("ready") && body.contains("restarted"), "{title}: {body}");
+        assert!(notice(&Outcome::WrittenUnconfirmed, wait).unwrap().1.contains("Open Claude Desktop"));
+        let (title, body) = notice(&Outcome::GaveUp, wait).unwrap();
+        assert!(title.contains("not restarted") && body.contains("60 min") && body.contains("mcp register --client claude-desktop --restart"), "{body}");
+        let (_, body) = notice(&Outcome::Failed("disk full: C:\\Users\\S\u{1a1}n".into()), wait).unwrap();
+        assert!(body.contains("disk full") && body.contains("--restart"), "{body}");
+        for o in [Outcome::Reopened, Outcome::WrittenUnconfirmed, Outcome::GaveUp, Outcome::Failed("x".into())] {
+            let (t, b) = notice(&o, wait).unwrap();
+            assert!(t.is_ascii() && b.is_ascii(), "{t}: {b}");
+        }
+        assert!(notice(&Outcome::Superseded, wait).is_none());
+    }
 
     fn config() -> Config {
         Config {

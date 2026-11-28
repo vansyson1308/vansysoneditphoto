@@ -16,6 +16,7 @@ mod doctor;
 mod document;
 mod error;
 mod gpu;
+mod notify;
 mod output;
 mod pending;
 mod procs;

@@ -42,20 +42,124 @@ pub struct MagicpicMcp {
 /// Which open document a tool works on: its tab `index` (a number, or `{"index": n}`) or its
 /// `id` (`{"id": n}`), both from `session_list` or `doc_open`. An id stays the same while the
 /// document is open; an index changes when tabs close or move.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
-#[serde(untagged)]
+///
+/// Accepted forms, on every tool that takes `document`: an integer (`0`), a numeric string
+/// (`"0"`, as some clients send numbers), `{"index": n}` and `{"id": n}` (whose numbers may also be
+/// numeric strings). Anything else is refused with an error that lists these forms.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DocRef {
     Index(usize),
     Selector(DocSelector),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DocSelector {
-    #[serde(default)]
     pub index: Option<usize>,
-    #[serde(default)]
     pub id: Option<u64>,
+}
+
+/// The forms `document` accepts, for error messages (ASCII).
+pub const DOC_REF_FORMS: &str = "a tab index (0 or \"0\"), {\"index\": n} or {\"id\": n}, from session_list or doc_open";
+
+/// A whole, non-negative number from a JSON number or numeric string.
+fn whole_number(v: &Value) -> Option<u64> {
+    match v {
+        Value::Number(n) => n.as_u64().or_else(|| n.as_f64().filter(|f| f.is_finite() && *f >= 0.0 && f.fract() == 0.0 && *f <= 9.0e15).map(|f| f as u64)),
+        Value::String(s) => s.trim().parse::<u64>().ok(),
+        _ => None,
+    }
+}
+
+impl DocRef {
+    /// Reads `document` from any accepted form (see [`DocRef`]).
+    pub fn from_value(v: &Value) -> Result<DocRef, String> {
+        let bad = || {
+            let shown: String = v.to_string().chars().take(80).map(|c| if c.is_ascii() { c } else { '?' }).collect();
+            format!("`document` must be {DOC_REF_FORMS}; got {shown}")
+        };
+        let index = |v: &Value| whole_number(v).and_then(|n| usize::try_from(n).ok());
+        match v {
+            Value::Number(_) | Value::String(_) => index(v).map(DocRef::Index).ok_or_else(bad),
+            Value::Object(m) => {
+                if let Some(k) = m.keys().find(|k| !matches!(k.as_str(), "index" | "id")) {
+                    return Err(format!("`document` has unknown field `{k}`: it must be {DOC_REF_FORMS}"));
+                }
+                let field = |k: &str| -> Result<Option<Value>, String> { Ok(m.get(k).filter(|v| !v.is_null()).cloned()) };
+                let index_v = field("index")?;
+                let id_v = field("id")?;
+                let index = match &index_v {
+                    None => None,
+                    Some(v) => Some(index(v).ok_or_else(bad)?),
+                };
+                let id = match &id_v {
+                    None => None,
+                    Some(v) => Some(whole_number(v).ok_or_else(bad)?),
+                };
+                Ok(DocRef::Selector(DocSelector { index, id }))
+            }
+            _ => Err(bad()),
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for DocRef {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let v = Value::deserialize(d)?;
+        DocRef::from_value(&v).map_err(serde::de::Error::custom)
+    }
+}
+
+impl<'de> Deserialize<'de> for DocSelector {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let v = Value::deserialize(d)?;
+        match DocRef::from_value(&v).map_err(serde::de::Error::custom)? {
+            DocRef::Selector(s) => Ok(s),
+            DocRef::Index(i) => Ok(DocSelector { index: Some(i), id: None }),
+        }
+    }
+}
+
+/// The schema clients see for `document`: one of the accepted forms.
+#[derive(JsonSchema)]
+#[serde(untagged)]
+#[allow(dead_code)]
+enum DocRefSchema {
+    /// Tab index from `session_list` or `doc_open`.
+    Index(usize),
+    /// The tab index as a numeric string.
+    Numeric(String),
+    /// `{"index": n}` or `{"id": n}`.
+    Selector(DocSelectorSchema),
+}
+
+#[derive(JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[allow(dead_code)]
+struct DocSelectorSchema {
+    /// Tab index from `session_list` or `doc_open`.
+    #[serde(default)]
+    index: Option<usize>,
+    /// Document id from `session_list` or `doc_open` (stays the same while it is open).
+    #[serde(default)]
+    id: Option<u64>,
+}
+
+impl JsonSchema for DocRef {
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        "DocRef".into()
+    }
+    fn json_schema(g: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        DocRefSchema::json_schema(g)
+    }
+}
+
+impl JsonSchema for DocSelector {
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        "DocSelector".into()
+    }
+    fn json_schema(g: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        DocSelectorSchema::json_schema(g)
+    }
 }
 
 #[derive(Debug, Default, Deserialize, JsonSchema)]
@@ -412,6 +516,22 @@ pub struct ScreenshotParams {
     /// Omit or pass zero to keep the original size.
     #[serde(default)]
     pub max_side: Option<u32>,
+}
+
+#[derive(Debug, Default, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CloseParams {
+    /// Document index from `session_list` (default: the active document).
+    #[serde(default)]
+    pub index: Option<usize>,
+    /// The document by index or `{"id": n}` (instead of `index`).
+    #[serde(default)]
+    pub document: Option<DocRef>,
+    /// `true` closes without saving, with no prompt. Unset or `false` in bridge mode: a document
+    /// with unsaved changes is left open and the error says so (`doc_save` first, or pass `true`).
+    /// Headless mode discards by default (no one else sees its documents).
+    #[serde(default)]
+    pub discard: Option<bool>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -1265,11 +1385,16 @@ impl MagicpicMcp {
         to_result(self.session_compact().await)
     }
 
-    #[tool(description = "Close a document (default: the active one) without saving.")]
-    async fn doc_close(&self, Parameters(p): Parameters<DocIndex>) -> Result<CallToolResult, McpError> {
-        match self.headless_op(move |h| h.close(p.index)).await {
-            Some(r) => to_result(r),
-            None => bridge_only_headless("doc_close"),
+    #[tool(description = "Close a document (default: the active one; `index` or `document` picks one), in either mode. \
+        `discard: true` closes it without saving and never shows a prompt. In bridge mode, without `discard`, a document with \
+        unsaved changes stays open and the error is {error: \"unsaved changes\", document, hint}; headless mode discards by \
+        default. Returns {closed: {index, id, name}, active, documents} (the compact session).")]
+    async fn doc_close(&self, Parameters(p): Parameters<CloseParams>) -> Result<CallToolResult, McpError> {
+        match self.close_impl(p).await {
+            Ok(Ok(v)) => Ok(ok_json(&v)),
+            // `{error: "unsaved changes", document, hint}` as is, for the agent to read.
+            Ok(Err(refusal)) => Ok(fail(refusal)),
+            Err(e) => to_result(Err(e)),
         }
     }
 
@@ -1460,11 +1585,48 @@ fn unwrap_guarded(mut reply: Value) -> Value {
     reply.get_mut("results").and_then(Value::as_array_mut).and_then(|r| r.first_mut()).map(Value::take).unwrap_or(reply)
 }
 
-fn bridge_only_headless(name: &str) -> Result<CallToolResult, McpError> {
-    Ok(fail(format!("`{name}` is only available in headless mode (in the GUI use the window/tab UI or control_call)")))
-}
-
 impl MagicpicMcp {
+    /// `doc_close` in either backend (B4): never leaves a modal open.
+    async fn close_impl(&self, p: CloseParams) -> Result<Result<Value, Value>, AutomationError> {
+        let r = targets::one_ref(p.index, p.document)?;
+        let session = self.session_state().await?;
+        let index = match r {
+            Some(r) => targets::find(&session, r)?.0,
+            None => session
+                .get("active")
+                .and_then(Value::as_u64)
+                .and_then(|i| usize::try_from(i).ok())
+                .ok_or_else(|| AutomationError::BadRequest("no document is open".into()))?,
+        };
+        let doc = session
+            .get("documents")
+            .and_then(Value::as_array)
+            .and_then(|d| d.iter().find(|d| d.get("index").and_then(Value::as_u64) == Some(index as u64)))
+            .cloned()
+            .ok_or_else(|| AutomationError::BadRequest(format!("no open document at index {index}")))?;
+        let headless = matches!(&*self.backend, Backend::Headless(_));
+        let closed = json!({"index": index, "id": doc.get("id"), "name": doc.get("name")});
+        if !p.discard.unwrap_or(headless) && doc.get("dirty").and_then(Value::as_bool) == Some(true) {
+            return Ok(Err(json!({"error": "unsaved changes", "document": closed, "hint": "pass discard:true or doc_save first"})));
+        }
+        match &*self.backend {
+            Backend::Headless(_) => {
+                if let Some(r) = self.headless_op(move |h| h.close(Some(index))).await {
+                    r?;
+                }
+            }
+            // `engine.execute` runs File > Close directly: no Save prompt, no dialog left open.
+            Backend::Bridge(b) => {
+                b.call("engine.execute", json!({"command": "file.close", "params": {"document": index, "save": "discard"}})).await?;
+            }
+        }
+        let mut out = self.session_compact().await?;
+        if let Value::Object(m) = &mut out {
+            m.insert("closed".into(), closed);
+        }
+        Ok(Ok(out))
+    }
+
     /// The index `index` or `document` names (at most one), or `None` for the active document.
     async fn index_of(&self, index: Option<usize>, document: Option<DocRef>) -> Result<Option<usize>, AutomationError> {
         match targets::one_ref(index, document)? {

@@ -43,6 +43,10 @@ const PLACE_AFTER: &[(&str, &str)] = &[
     ("filter.render.relight", "filter.render.lightingEffects"),
     ("view.resetView", "view.flipHorizontal"),
     ("filter.other.colorToAlpha", "filter.other.offset"),
+    // MagicPic's fantasy renderers, after Photoshop's Filter > Render > Tree.
+    ("filter.render.starfield", "filter.render.tree"),
+    ("filter.render.starburst", "filter.render.starfield"),
+    ("filter.render.bokeh", "filter.render.starburst"),
 ];
 
 pub fn menu_items(app: &MagicpicApp) -> Vec<MenuItem> {

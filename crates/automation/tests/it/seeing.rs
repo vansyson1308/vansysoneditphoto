@@ -642,3 +642,90 @@ async fn a_lost_reply_to_an_atomic_batch_is_reported_as_unknown_and_never_resent
     assert!(!resent, "the batch was sent again");
     client.cancel().await.unwrap();
 }
+
+/// B3: `document` given as a bare number was refused on the wire. Every tool whose schema takes
+/// `document` accepts each documented form (an integer, a numeric string, `{index}`, `{id}`), and a
+/// bad one gets an error that lists them.
+#[tokio::test(flavor = "multi_thread")]
+async fn every_tool_that_takes_a_document_accepts_each_form() {
+    let client = connect(MagicpicMcp::headless()).await;
+    json_of(&call(&client, "doc_new", json!({"width": 16, "height": 16})).await);
+    let id = json_of(&call(&client, "session_list", json!({})).await)["documents"][0]["id"].as_u64().expect("the document's id");
+    let tools = client.list_all_tools().await.expect("tools/list");
+    let takes_document: Vec<String> =
+        tools.iter().filter(|t| t.input_schema.get("properties").and_then(|p| p.get("document")).is_some()).map(|t| t.name.to_string()).collect();
+    assert!(takes_document.len() >= 5, "{takes_document:?}");
+    // The reply's text, or the protocol error a request whose params don't read gets.
+    let attempt = |name: String, args: Value| {
+        let client = &client;
+        async move {
+            let mut p = CallToolRequestParams::new(name);
+            if let Value::Object(m) = args {
+                p = p.with_arguments(m);
+            }
+            match client.call_tool(p).await {
+                Ok(r) => (r.is_error == Some(true), text(&r)),
+                Err(e) => (true, e.to_string()),
+            }
+        }
+    };
+    for name in &takes_document {
+        for form in [json!(0), json!("0"), json!(0.0), json!({"index": 0}), json!({"id": id}), json!({"index": "0"}), json!({"id": id.to_string()})] {
+            let (_, t) = attempt(name.clone(), json!({"document": form})).await;
+            // Other params may be missing; `document` itself must be read.
+            assert!(!t.contains("must be a tab index") && !t.contains("untagged enum"), "{name} with document {form}: {t}");
+        }
+        for bad in [json!(-1), json!("first"), json!({"name": "x"}), json!([0]), json!(1.5)] {
+            let (failed, e) = attempt(name.clone(), json!({"document": bad})).await;
+            assert!(failed, "{name} with document {bad}: {e}");
+            assert!(e.contains("{\"index\": n} or {\"id\": n}"), "{name} with document {bad}: {e}");
+            assert!(e.is_ascii(), "{e}");
+        }
+    }
+    client.cancel().await.unwrap();
+}
+
+/// B4: `doc_close` works in bridge mode. Without `discard`, a document with unsaved changes stays
+/// open and the error says what to do; with `discard: true` it closes with no prompt, picked by
+/// `document` or the active one. Headless mode discards by default and returns the compact session.
+#[tokio::test(flavor = "multi_thread")]
+async fn doc_close_refuses_unsaved_changes_unless_discarded_in_both_modes() {
+    let mut backend = Headless::new();
+    backend.handle("doc.new", json!({"width": 16, "height": 16, "name": "keep"})).unwrap();
+    backend.handle("doc.new", json!({"width": 16, "height": 16, "name": "drop"})).unwrap();
+    let (addr, app) = engine_app(backend).await;
+    let client = connect(MagicpicMcp::bridge(&addr, CONTROL_TOKEN).unwrap()).await;
+    json_of(&call(&client, "command_run", json!({"id": "layer.new.layer"})).await);
+    let e = error_of(&call(&client, "doc_close", json!({})).await);
+    let refusal: Value = serde_json::from_str(&e).unwrap_or_else(|_| panic!("a JSON refusal: {e}"));
+    assert_eq!(refusal["error"], "unsaved changes", "{e}");
+    assert_eq!(refusal["hint"], "pass discard:true or doc_save first", "{e}");
+    assert_eq!(refusal["document"]["name"], "drop", "{e}");
+    let session = json_of(&call(&client, "session_list", json!({})).await);
+    assert_eq!(session["documents"].as_array().unwrap().len(), 2, "nothing was closed");
+    let id = session["documents"][1]["id"].clone();
+    let r = json_of(&call(&client, "doc_close", json!({"document": {"id": id}, "discard": true})).await);
+    assert_eq!(r["closed"]["name"], "drop", "{r}");
+    assert_eq!(r["documents"].as_array().unwrap().len(), 1, "{r}");
+    assert!(r.get("history").is_none() && r.get("foreground").is_none(), "compact: {r}");
+    // A clean document closes without `discard`.
+    let r = json_of(&call(&client, "doc_close", json!({"document": 0})).await);
+    assert_eq!(r["closed"]["name"], "keep", "{r}");
+    client.cancel().await.unwrap();
+    let (backend, seen) = app.await.unwrap();
+    assert!(backend.session.documents().is_empty());
+    assert!(seen.iter().filter(|m| m.as_str() == "engine.execute file.close").count() == 2, "{seen:?}");
+
+    // Headless: discards by default (no one else sees the document), and `document` is honoured.
+    let client = connect(MagicpicMcp::headless()).await;
+    json_of(&call(&client, "doc_new", json!({"width": 8, "height": 8, "name": "a"})).await);
+    json_of(&call(&client, "doc_new", json!({"width": 8, "height": 8, "name": "b"})).await);
+    json_of(&call(&client, "command_run", json!({"id": "layer.new.layer"})).await);
+    let r = json_of(&call(&client, "doc_close", json!({"document": "0"})).await);
+    assert_eq!((r["closed"]["name"].as_str(), r["documents"][0]["name"].as_str()), (Some("a"), Some("b")), "{r}");
+    assert!(r.get("history").is_none(), "compact: {r}");
+    let e = error_of(&call(&client, "doc_close", json!({"discard": false})).await);
+    assert!(e.contains("unsaved changes"), "{e}");
+    json_of(&call(&client, "doc_close", json!({"discard": true})).await);
+    client.cancel().await.unwrap();
+}

@@ -49,7 +49,10 @@ pending: Claude Desktop was never restarted …* (or *… the helper that waited
 
 **Why:** the `--restart` helper gave up after its wait (the person never quit Claude Desktop), or
 was ended. Nothing was written, so Claude Desktop still has its old servers.
-`~/.magicpic/register-pending.json` records it until a registration is written.
+`~/.magicpic/register-pending.json` records it until a registration is written. When the helper
+gives up it also shows a desktop notification (a Windows toast under Windows PowerShell's name, a
+macOS notification, or `notify-send` on Linux), and one when it has restarted Claude Desktop.
+`MAGICPIC_NO_NOTIFY=1` turns them off.
 
 **Fix:** what the problem's `fix` says: run `magicpic-cli mcp register --client claude-desktop
 --restart` again, then ask the person to quit Claude Desktop completely. While a helper still
@@ -242,3 +245,30 @@ while you wait, with `\\` doubled in Windows paths; then they quit and reopen th
 ```powershell
 Start-Process -FilePath "$HOME\.magicpic\bin\magicpic.exe" -ArgumentList "--control 7878 --control-token-file `"$HOME\.magicpic\control.token`" --automation-read-root `"$HOME\Pictures\MagicPic`" --automation-write-root `"$HOME\Pictures\MagicPic`""
 ```
+
+## "unknown parameter `target`" from a Render filter
+
+**Symptom:** in bridge mode, `filter.render.starfield`, `starburst` or `bokeh` failed with
+*unknown parameter 'target'* while an adjustment layer was selected.
+
+**Why:** the app added the Layers panel's mask target to every filter, and these three refused
+it. Fixed: they draw on a new layer of their own, take no target from the app or the engine,
+ignore a `target` a caller passes, and run whatever layer is active. Update MagicPic.
+
+## "command is unavailable while a modal dialog is open"
+
+**Symptom:** every call fails while a dialog is open in the app (for example after
+`ui.menu.invoke file.close` on a changed photo).
+
+**Fix:** the error names the dialog: its `id`, `kind`, `choices` and the call that answers it,
+for example `control_call ui.dialog.confirm {"dialog": "discard", "choice": "dontSave"}` (or
+`ui.dialog.cancel`). To close a photo without any dialog, use `doc_close {"discard": true}`.
+
+## "data did not match any variant of untagged enum DocRef"
+
+**Symptom:** a tool refused `document` given as a number, for example `render_preview
+{"document": 0}`.
+
+**Fix:** update MagicPic. `document` now takes `0`, `"0"`, `{"index": 0}` or `{"id": n}` on every
+tool, and a bad value gets an error listing these forms.
+

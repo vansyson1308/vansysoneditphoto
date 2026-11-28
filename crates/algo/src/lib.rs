@@ -48,6 +48,7 @@ mod image;
 pub mod inpaint;
 pub mod lens;
 mod lens_flare;
+pub use lens_flare::core_radius as lens_flare_core_radius;
 mod lens_flare_data;
 pub mod liquify;
 pub mod magnetic;
@@ -448,7 +449,9 @@ pub enum FilterParams {
         background: [f32; 4],
     },
     /// Brightness 10–300 %, centre as a fraction of the bounds. `ghosts` false draws the core only
-    /// (no reflections along the axis); absent in stored params, it is true.
+    /// (no reflections along the axis); `halo` false also drops the big thin ring around the core:
+    /// the core's glow and rays then end within [`lens_flare_core_radius`] of the centre. Absent in
+    /// stored params, both are true.
     LensFlare {
         brightness: f32,
         center_x: f32,
@@ -456,6 +459,8 @@ pub enum FilterParams {
         lens: LensType,
         #[serde(default = "default_true")]
         ghosts: bool,
+        #[serde(default = "default_true")]
+        halo: bool,
     },
     /// Gloss/metallic/exposure/ambience −100…100; bump height 0–100.
     LightingEffects {
@@ -970,8 +975,8 @@ pub fn kernel(params: &FilterParams, src: &Image, out: Rect, ctx: &Ctx) -> Vec<f
         FilterParams::Fibers { variance, strength, seed, foreground, background } => {
             render::fibers(src, out, ctx, *variance, *strength, *seed, (*foreground, *background))
         }
-        FilterParams::LensFlare { brightness, center_x, center_y, lens, ghosts } => {
-            lens_flare::lens_flare(src, out, ctx, *brightness, (*center_x, *center_y), *lens, *ghosts)
+        FilterParams::LensFlare { brightness, center_x, center_y, lens, ghosts, halo } => {
+            lens_flare::lens_flare(src, out, ctx, *brightness, (*center_x, *center_y), *lens, lens_flare::Parts { ghosts: *ghosts, halo: *halo })
         }
         FilterParams::LightingEffects { lights, gloss, metallic, exposure, ambience, texture, height, white_is_high } => render::lighting(
             src,

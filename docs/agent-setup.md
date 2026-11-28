@@ -172,6 +172,8 @@ written while it is open is lost. So:
   person what step 5 says.
 - If the helper gives up (the person never quit Claude Desktop), the registration stays
   **pending**: `mcp status` and `doctor` report it with the command that fixes it.
+- The helper also tells the person with a desktop notification (a Windows toast, a macOS
+  notification) when it has restarted Claude Desktop with the new servers and when it gives up.
 - Without `--restart`, while it runs, nothing is written and the command says why (exit 1).
 
 `<cli> mcp status` shows, for every client, whether both servers are registered, whether every
@@ -241,8 +243,9 @@ The servers' own instructions explain the tools. The ones agents need most:
 - `files_list` (on `magicpic`) finds a photo; `doc_open` opens it and returns its `index` and `id`.
   To work in the open window, open the file with `magicpic-app`'s `doc_open`, passing the
   `absolutePath` from `files_list`.
-- **With several photos open, pass `document`** (an index, or `{"id": n}`) to `command_run`,
-  `command_batch`, `doc_inspect`, `render_preview`, `doc_histogram`, `doc_save` and `doc_export`.
+- **With several photos open, pass `document`** (an index such as `0` or `"0"`, `{"index": 0}`,
+  or `{"id": n}`) to `command_run`, `command_batch`, `doc_inspect`, `render_preview`,
+  `doc_histogram`, `doc_save`, `doc_export` and `doc_close`.
   In the app its tab comes to the front first. `doc_select` switches tabs. Every `command_run`
   reply has a second block naming the document it edited and its revision.
 - Look before and after each edit (`render_preview`). To see one layer without changing it, pass
@@ -252,10 +255,15 @@ The servers' own instructions explain the tools. The ones agents need most:
 - Select layers with `command_run layer.select {"layer": id}` or `{"name": "Stars"}`; undo with
   `edit.undo` (check `doc_inspect`'s history first).
 - Prefer adjustment layers and masks; use `command_batch` with `atomic: true` for several steps.
-- Ready-made dreamy elements: `filter.render.starfield`, `filter.render.starburst`,
-  `filter.render.bokeh`, `filter.render.lensFlare {"ghosts": false}`, and the Color Lookup look
-  `dreamy` (`layer.newAdjustmentLayer.colorLookup {"lut": "dreamy"}`). `actions_play` applies one
-  recipe to several open photos at once, with per-photo `overrides`.
+- Ready-made dreamy elements: `filter.render.starfield`, `filter.render.starburst` and
+  `filter.render.bokeh` (each on a new Screen layer, whatever layer is active; also in the app
+  under Filter > Render), `filter.render.lensFlare {"ghosts": false, "halo": false}` for a sparkle
+  without the big ring, and the Color Lookup look `dreamy`
+  (`layer.newAdjustmentLayer.colorLookup {"lut": "dreamy"}`; `doc_inspect` shows `lut`).
+  `actions_play` applies one recipe to several open photos at once, with per-photo `overrides`.
+- Close a photo with `doc_close` (`discard: true` throws away unsaved changes; without it, a
+  changed photo stays open and the error says so). If a call fails because a dialog is open, the
+  error names the dialog and its choices; answer it with `control_call ui.dialog.confirm`.
 - `doc_export {"quality": 92}` works in both servers and changes no preference.
 - `session_list` is short; `verbose: true` gives everything. `command_list {"brief": true}`
   lists ids only.
@@ -268,5 +276,3 @@ The servers' own instructions explain the tools. The ones agents need most:
   Control and Gatekeeper accept them without a prompt. It needs the publisher's certificates.
 - A real `.lnk` desktop shortcut on Windows (the shortcut is a `.cmd` file for now).
 - Prebuilt archives for Linux on ARM and Windows on ARM (Windows ARM64 runs the x64 build).
-- A Windows toast or macOS notification when the `--restart` helper gives up or has restarted
-  Claude Desktop. Until then `mcp status` and `doctor` report a pending registration.
