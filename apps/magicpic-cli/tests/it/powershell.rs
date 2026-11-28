@@ -236,8 +236,8 @@ mod windows {
         (o.status.code().unwrap_or(-1), String::from_utf8_lossy(&o.stdout).into_owned(), String::from_utf8_lossy(&o.stderr).into_owned())
     }
 
-    fn json_in(stdout: &str) -> Value {
-        serde_json::from_str(stdout.trim()).unwrap_or_else(|e| panic!("stdout is not one JSON object ({e}): {stdout}"))
+    fn json_in(what: &str, stdout: &str, stderr: &str) -> Value {
+        serde_json::from_str(stdout.trim()).unwrap_or_else(|e| panic!("{what}: stdout is not one JSON object ({e}):\n{stdout}\nstderr:\n{stderr}"))
     }
 
     /// The errors Constrained Language Mode gives.
@@ -309,7 +309,7 @@ mod windows {
         let (code, out, err) = run(&mode, &script, &env);
         assert_no_clm_error("install.ps1", &out, &err);
         assert_eq!(code, 0, "install.ps1 failed:\n{out}\n{err}");
-        let v = json_in(&out);
+        let v = json_in("install.ps1", &out, &err);
         assert_eq!(v["ok"], true, "{v}");
         assert_eq!(v["install"]["languageMode"], "ConstrainedLanguage", "{v}");
         assert!(v["install"]["notes"].as_array().is_some_and(|n| n.iter().any(|t| t.as_str().is_some_and(|t| t.contains("checksum ok")))), "{v}");
@@ -322,7 +322,7 @@ mod windows {
         let (code, out, err) = run(&mode, &script, &env2);
         assert_no_clm_error("install.ps1 | iex", &out, &err);
         assert_eq!(code, 0, "{out}\n{err}");
-        assert_eq!(json_in(&out)["ok"], true);
+        assert_eq!(json_in("install.ps1 | iex", &out, &err)["ok"], true);
 
         // 3. A tampered archive is refused, nothing replaced.
         let before = std::fs::read(magicpic_home.join(r"bin\magicpic-cli.exe")).unwrap();
@@ -338,14 +338,13 @@ mod windows {
         assert_eq!(std::fs::read(magicpic_home.join(r"bin\magicpic-cli.exe")).unwrap(), before);
 
         // 4. The launcher (start-magicpic.cmd) from a locked-down PowerShell: `launch` starts the
-        // app through PowerShell's Start-Process and reports in JSON. The stand-in app is the CLI,
-        // which exits at once, so the report says it did not start listening.
+        // app through PowerShell's Start-Process. The stand-in app is the CLI, which exits at once,
+        // so `launch` says it started the app but nothing listens: proof the start went through.
         let launcher = magicpic_home.join("start-magicpic.cmd");
         assert!(launcher.is_file());
         let (_, out, err) = run(&mode, &format!("& '{}' --wait 3", launcher.display()), &env);
         assert_no_clm_error("start-magicpic.cmd", &out, &err);
-        let v = json_in(&out);
-        assert!(v.get("ok").is_some(), "{v}");
+        assert!(err.contains("started the app, but nothing listens") || out.contains("\"started\""), "start-magicpic.cmd:\n{out}\n{err}");
 
         // 5. The documented snippets that are safe to run here (not the network installer, winget
         // or explorer.exe): Start-Process with the app's arguments.
