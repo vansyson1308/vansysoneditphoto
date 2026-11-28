@@ -4,24 +4,28 @@
 #
 # Options, as parameters (`powershell -ExecutionPolicy Bypass -File install.ps1 -Photos D:\Photos`)
 # or, for `irm | iex`, as environment variables set first: MAGICPIC_VERSION (a tag such as
-# v0.24.0), MAGICPIC_PHOTOS, MAGICPIC_PORT, MAGICPIC_DESKTOP_SHORTCUT=1, MAGICPIC_HOME.
+# v0.24.0), MAGICPIC_PHOTOS, MAGICPIC_PORT, MAGICPIC_DESKTOP_SHORTCUT=1, MAGICPIC_HOME, and
+# MAGICPIC_INSTALL_FROM (a folder with the release files, for an offline install).
 #
 # Downloads magicpic-windows-x86_64.zip and SHA256SUMS, refuses an archive whose checksum does
 # not match, installs magicpic.exe and magicpic-cli.exe into %USERPROFILE%\.magicpic\bin, then runs
-# `magicpic-cli setup`, which writes the photo folder, the launcher and config.json. Progress goes
-# to stderr; stdout is setup's JSON with the absolute paths.
+# `magicpic-cli setup`, which writes the photo folder, the launcher and config.json. stdout is one
+# JSON object: setup's, with the absolute paths and this run's notes under `install`. An error
+# goes to stderr ("magicpic install: error: ...").
 #
 # Running it again updates in place while MagicPic and the MCP servers run: a running app is asked
 # to quit first (never with unsaved changes: then nothing is installed), and a program still in
 # use is renamed aside and replaced. It succeeds, or refuses before changing anything.
 #
-# Written for Windows PowerShell 5.1 in Constrained Language Mode: no New-Object, no .NET
-# property setters or encodings, no script-written files. curl.exe and tar.exe (built into
-# Windows 10 1803 and later) do the transfer and the unpacking; core cmdlets are the fallback.
+# Written for Windows PowerShell 5.1 in Constrained Language Mode (CI runs it under a system
+# lockdown policy): no method calls at all (not even on strings), no property setters, no
+# New-Object, no .NET types or encodings, no script-written files. Only cmdlets, operators and
+# property reads. curl.exe and tar.exe (built into Windows 10 1803 and later) do the transfer and
+# the unpacking; core cmdlets are the fallback.
 param(
     [string]$Version = $env:MAGICPIC_VERSION,
     [string]$Repo = 'vansyson1308/vansysoneditphoto',
-    [string]$From = '',
+    [string]$From = $env:MAGICPIC_INSTALL_FROM,
     [string]$Photos = $env:MAGICPIC_PHOTOS,
     [string]$Port = $env:MAGICPIC_PORT,
     [switch]$DesktopShortcut,
@@ -30,12 +34,11 @@ param(
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 
-# Progress goes to stderr, so stdout holds only the JSON an agent reads: Write-Host lands on stdout
-# when Windows PowerShell's output is redirected. Constrained Language Mode may refuse [Console];
-# then the line goes to the host as before, ahead of the JSON.
-function Say([string]$Text) {
-    try { [Console]::Error.WriteLine("magicpic install: $Text") } catch { Write-Host "magicpic install: $Text" }
-}
+# Progress notes go into the JSON (`install.notes`), so stdout holds only the JSON an agent reads:
+# Write-Host lands on stdout when Windows PowerShell's output is redirected, and writing to
+# stderr needs [Console], which Constrained Language Mode refuses.
+$script:Notes = @()
+function Say([string]$Text) { $script:Notes += $Text }
 # `throw`, not `exit`: under `irm | iex` an exit would close the caller's PowerShell session.
 function Fail([string]$Text) { throw "magicpic install: error: $Text" }
 
@@ -58,9 +61,6 @@ if (Test-Path $work) { Remove-Item -Recurse -Force $work }
 New-Item -ItemType Directory -Force -Path $work | Out-Null
 New-Item -ItemType Directory -Force -Path $bin | Out-Null
 
-# Older .NET defaults refuse GitHub's TLS 1.2; setting it is refused in Constrained Language
-# Mode, where curl.exe is used anyway.
-try { [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor 3072 } catch { }
 # Windows' own curl.exe and tar.exe (System32), not whatever PATH finds first: Git for Windows'
 # GNU tar reads `C:\…` as a remote host ("Cannot connect to C: resolve failed").
 $system32 = Join-Path $env:SystemRoot 'System32'
@@ -101,10 +101,11 @@ $zip = Fetch $archive
 $expected = ''
 foreach ($line in (Get-Content $sums)) {
     $parts = $line -split '\s+', 2
-    if ($parts.Count -eq 2 -and ($parts[1].TrimStart('*') -eq $archive)) { $expected = $parts[0].ToLower() }
+    # `-eq` and `-ne` compare case-insensitively: no .ToLower() needed (a method call).
+    if ($parts.Count -eq 2 -and (($parts[1] -replace '^\*', '') -eq $archive)) { $expected = $parts[0] }
 }
 if (-not $expected) { Fail "SHA256SUMS has no line for $archive" }
-$actual = (Get-FileHash -Algorithm SHA256 -Path $zip).Hash.ToLower()
+$actual = (Get-FileHash -Algorithm SHA256 -Path $zip).Hash
 if ($actual -ne $expected) { Fail "checksum mismatch for $archive (expected $expected, got $actual): nothing was installed" }
 Say "checksum ok ($actual)"
 
@@ -218,8 +219,9 @@ $cli = Join-Path $bin 'magicpic-cli.exe'
 $app = Join-Path $bin 'magicpic.exe'
 Say "installed $app and $cli"
 
+$mode = "$($ExecutionContext.SessionState.LanguageMode)"
 if ($NoSetup) {
-    @{ ok = $true; bin = $bin; cli = $cli; app = $app } | ConvertTo-Json -Compress
+    @{ ok = $true; bin = $bin; cli = $cli; app = $app; install = @{ notes = $script:Notes; languageMode = $mode } } | ConvertTo-Json -Compress -Depth 4
     return
 }
 
@@ -228,6 +230,9 @@ if ($Photos) { $setupArgs += @('--photos', $Photos) }
 if ($Port) { $setupArgs += @('--port', $Port) }
 if ($DesktopShortcut) { $setupArgs += '--desktop-shortcut' }
 $env:MAGICPIC_HOME = $home_
+# setup adds these to its JSON as `install`.
+$env:MAGICPIC_INSTALL_NOTES = $script:Notes -join "`n"
+$env:MAGICPIC_INSTALL_LANGUAGE_MODE = $mode
 try {
     & $cli @setupArgs
 } catch {

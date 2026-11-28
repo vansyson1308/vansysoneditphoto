@@ -26,11 +26,59 @@ User-facing names say **MagicPic**. Files, binaries and ids stay lowercase (`mag
 ## Agent archives (the quick path in `agent-setup.md`)
 
 `install.sh` and `install.ps1` download from the latest **published** release, so until one exists
-they answer *no MagicPic release … (HTTP 404)* and every agent install is a 20-minute source
-build. **To cut the first one:** bump the version on `main` (`cargo xtask version set 0.24.0`,
-through a pull request), then `git tag v0.24.0 && git push origin v0.24.0`. The
-`agent-binaries` workflow builds and tests the four archives and attaches them, `SHA256SUMS` and
-both installers to that tag's release (a draft when it has none). Then publish the draft.
+they answer *no MagicPic release … (HTTP 404)* and point to the source build, which takes about 20
+minutes and 3 GB. `magicpic-cli update` and doctor's `updateAvailable` read the same releases.
+These archives come from `.github/workflows/agent-binaries.yml`, which runs on every `v*` tag
+push. It is separate from the signed installers below.
+
+**Cutting `v0.24.0`, the first one** (a maintainer, with push rights to `main` and tags):
+
+1. Merge the pull requests that go into it, then the release pull request. That one bumps
+   `[workspace.package] version` to `0.24.0` (`cargo xtask version set 0.24.0`, which updates
+   `Cargo.toml` and `Cargo.lock`) and renames `## Unreleased` in `CHANGELOG.md` to
+   `## 0.24.0 - <date>`. `magicpic-cli update` lists the `changes` between two versions from these
+   headings. The CHANGELOG goes into every archive.
+2. Tag the merge commit on `main` and push the tag:
+
+   ```sh
+   git fetch origin main && git checkout origin/main
+   ```
+
+   ```sh
+   cargo xtask version
+   ```
+
+   (it must print `0.24.0`)
+
+   ```sh
+   git tag -a v0.24.0 -m "MagicPic 0.24.0" && git push origin v0.24.0
+   ```
+
+3. Wait for **Agent binaries** on the tag (Actions tab, about 30 minutes). It builds `magicpic`
+   and `magicpic-cli` for windows-x86_64, macos-aarch64, macos-x86_64 and linux-x86_64. It packs
+   them with the licences, `NOTICE` and `CHANGELOG.md`, writes one `SHA256SUMS`, installs from the
+   archives on Windows, macOS and Linux (`install.sh` / `install.ps1`, then `mcp status` and
+   `doctor`), and attaches the archives, `SHA256SUMS`, `install.sh` and `install.ps1` to the
+   tag's release. The release is a **draft** when the tag has none.
+4. Check the draft on the Releases page:
+   - it lists `magicpic-windows-x86_64.zip`, `magicpic-macos-aarch64.tar.gz`,
+     `magicpic-macos-x86_64.tar.gz`, `magicpic-linux-x86_64.tar.gz`, `SHA256SUMS`,
+     `install.sh` and `install.ps1`;
+   - `sha256sum -c SHA256SUMS` passes after downloading them;
+   - the notes say what changed, with the `## 0.24.0` section of `CHANGELOG.md` and that the
+     binaries are not code-signed yet.
+5. **Publish** it. `releases/latest/download/…` serves it at once, so the one-line installers in
+   `agent-setup.md` work, and `magicpic-cli update` and `doctor` see it.
+6. Check from a machine without MagicPic: run the Windows one-liner in `agent-setup.md` (or
+   `install.sh`) and expect `"ok": true`. Then run `magicpic-cli doctor` and expect
+   `"updateAvailable": null`.
+
+Later versions repeat steps 1 to 6 with the next number. Agents update with `magicpic-cli update`,
+which downloads the newest release, checks it against `SHA256SUMS`, swaps the programs while they
+run (refusing, with nothing changed, while the app has unsaved documents), keeps `config.json`, the
+photo folder and the token, registers the clients again and runs `doctor`. For a mirror or an
+offline test, `MAGICPIC_RELEASE_SOURCE=<folder>` stands in for GitHub: `<folder>/latest` holds the
+newest tag and `<folder>/<tag>/` that release's files.
 
 ## In-app update checks
 

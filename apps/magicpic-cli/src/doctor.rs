@@ -237,8 +237,13 @@ pub(crate) fn doctor(a: &DoctorArgs, out: &mut dyn Write) -> Result {
         })
         .collect();
 
+    let check = !a.no_update_check && !crate::release::check_disabled_by_env() && config.update_check;
+    let (update_check, update_available) = crate::release::update_status(&home, check, env!("CARGO_PKG_VERSION"));
     let report = json!({
         "ok": problems.is_empty(),
+        // A newer release (`magicpic-cli update` installs it), or null. Not a problem.
+        "updateAvailable": update_available,
+        "updateCheck": update_check,
         "home": home,
         "configured": configured.is_some(),
         "cli": cli,

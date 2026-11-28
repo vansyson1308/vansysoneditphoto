@@ -61,6 +61,7 @@ fn the_example_writes_the_files_the_packages_install() {
         "launch",
         "doctor",
         "install",
+        "update",
         "quit-app",
     ];
     let mut expected: Vec<String> = completions.map(String::from).into();

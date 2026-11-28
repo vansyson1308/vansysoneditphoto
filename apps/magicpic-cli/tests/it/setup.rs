@@ -24,6 +24,7 @@ fn cli(home: &Path) -> Command {
         .env_remove("MAGICPIC_TEST_PROCESSES")
         // No desktop notifications from the helpers these tests start.
         .env("MAGICPIC_NO_NOTIFY", "1")
+        .env("MAGICPIC_NO_UPDATE_CHECK", "1")
         .stdin(Stdio::null());
     c
 }
@@ -43,6 +44,7 @@ fn run(home: &Path, args: &[&str]) -> (i32, Value, String) {
         .env_remove("CODEX_HOME")
         .env_remove("MAGICPIC_CONTROL_PORT")
         .env("MAGICPIC_NO_NOTIFY", "1")
+        .env("MAGICPIC_NO_UPDATE_CHECK", "1")
         .stdin(Stdio::null())
         .output()
         .unwrap();

@@ -164,9 +164,14 @@ không có công cụ MagicPic: khởi động lại client, rồi kiểm tra `/
 
 ## 5. Cập nhật lên bản mới
 
-Bản dựng sẵn: chạy lại lệnh cài ở mục 3. Nó thay hai chương trình trong `.magicpic\bin` và
-giữ nguyên thư mục ảnh, launcher và đăng ký; thoát MagicPic trước (file đang chạy không thay
-được). Hoặc dán lại prompt ở mục 2.
+Một lệnh: `magicpic-cli update`. Nó tải bản phát hành mới nhất, kiểm tra `SHA256SUMS`, thay hai
+chương trình ngay cả khi chúng đang chạy (nhưng không làm gì nếu trong app còn ảnh chưa lưu),
+giữ nguyên `config.json`, thư mục ảnh và token, đăng ký lại các ứng dụng đã có server, rồi chạy
+`doctor`. Kết quả là một JSON có `from`, `to` và `changes` (các thay đổi trong CHANGELOG). Với
+Claude Desktop, làm theo `next`: thoát Claude Desktop từ biểu tượng ở khay hệ thống, nó tự mở
+lại. `doctor` báo `updateAvailable` khi có bản mới.
+
+Cách cũ vẫn được: chạy lại lệnh cài ở mục 3, hoặc dán lại prompt ở mục 2.
 
 Từ mã nguồn: trong thư mục `magicpic`, `git pull`, build lại như mục 3, chép lại hai file vào
 `.magicpic\bin`, rồi khởi động lại Claude/Codex. Build lần sau nhanh hơn nhiều nếu chưa xóa

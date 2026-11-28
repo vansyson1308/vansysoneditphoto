@@ -42,6 +42,7 @@ pub(crate) enum Command {
     Launch(LaunchArgs),
     Doctor(DoctorArgs),
     Install(InstallArgs),
+    Update(UpdateArgs),
     QuitApp(QuitAppArgs),
     /// Start a program detached and write its pid; what `mcp register --restart` and `launch` use
     /// on Windows. Not for direct use
@@ -447,6 +448,34 @@ pub(crate) struct InstallArgs {
     pub(crate) keep_app_running: bool,
 }
 
+/// Update this install from a MagicPic release in one command; prints one JSON summary
+///
+/// Downloads this machine's archive and SHA256SUMS from the release (the latest, or --version),
+/// refuses an archive whose checksum does not match, and installs both programs as `install` does:
+/// a running app is asked to quit (never with unsaved documents: then nothing is changed) and a
+/// program still in use is renamed aside. config.json, the photo folder and the token are kept.
+/// Every client that had the servers is registered again (Claude Desktop with --restart). Then the
+/// new `doctor` runs. The summary has `from`, `to` and `changes` (the CHANGELOG entries between)
+#[derive(Args)]
+pub(crate) struct UpdateArgs {
+    /// The release to install, a tag such as v0.24.0 (default: the latest)
+    #[arg(long, value_name = "TAG")]
+    pub(crate) version: Option<String>,
+    /// Install from a folder holding one release's files (SHA256SUMS and the archive) instead of
+    /// downloading
+    #[arg(long, value_name = "DIR")]
+    pub(crate) from: Option<PathBuf>,
+    /// Install even when the release is not newer than this program
+    #[arg(long)]
+    pub(crate) force: bool,
+    /// Don't register the clients again
+    #[arg(long)]
+    pub(crate) no_register: bool,
+    /// Don't ask the running app to quit (it keeps running the old version until restarted)
+    #[arg(long)]
+    pub(crate) keep_app_running: bool,
+}
+
 /// Ask the running app to quit over its control channel; refuses while a document has unsaved
 /// changes. Prints JSON
 #[derive(Args)]
@@ -487,6 +516,10 @@ pub(crate) struct DoctorArgs {
     /// Seconds each MCP server may take to answer (default 20)
     #[arg(long, value_name = "SECONDS")]
     pub(crate) timeout: Option<u64>,
+    /// Don't look for a newer release (`updateAvailable`). Also off with MAGICPIC_NO_UPDATE_CHECK=1
+    /// or `"updateCheck": false` in config.json
+    #[arg(long)]
+    pub(crate) no_update_check: bool,
 }
 
 /// Keep one headless session open and answer JSON lines on stdio, or on 127.0.0.1:<PORT>

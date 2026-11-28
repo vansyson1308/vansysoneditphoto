@@ -50,6 +50,9 @@ toml_edit = "0.25"
 # The process list for `mcp register --restart` and `doctor` (MIT); the version the workspace
 # already uses in magicpic-raster.
 sysinfo = { version = "=0.40.1", default-features = false, features = ["system"] }
+# `update` checks the downloaded archive against the release's SHA256SUMS (MIT OR Apache-2.0); the
+# version already in the lock file.
+sha2 = "0.10"
 
 # The toast `mcp register --restart` shows when it finishes or gives up (MIT OR Apache-2.0);
 # the version the workspace already pins in magicpic-tablet.

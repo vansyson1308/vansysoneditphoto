@@ -71,8 +71,9 @@ checksum does not match, copies both programs into `~/.magicpic/bin`, and runs
 `magicpic-cli setup`. Run again later, it **updates in place**, also while MagicPic and the MCP
 servers run: it asks a running app to quit (and installs nothing while a document has unsaved
 changes, saying which), and renames a program that is still in use to `<name>.old-<time>.exe`
-before putting the new one in (deleted on a later run). Expected: progress lines ending in `checksum ok (…)` and
-`installed …`, then this JSON (Windows paths shown; yours differ):
+before putting the new one in (deleted on a later run). Expected: one JSON object on stdout
+(Windows paths shown; yours differ). `install.notes` holds the installer's progress (`checksum ok
+(…)`, `installed …`) and `install.languageMode` the PowerShell language mode it ran in:
 
 ```json
 {
@@ -89,6 +90,7 @@ before putting the new one in (deleted on a later run). Expected: progress lines
   "port": 7878,
   "tokenFile": "C:\\Users\\Ann\\.magicpic\\control.token",
   "legacy": [],
+  "install": {"notes": ["downloading …", "checksum ok (…)", "installed …"], "languageMode": "ConstrainedLanguage"},
   "version": "0.23.0"
 }
 ```
@@ -163,13 +165,20 @@ written while it is open is lost. So:
 
 - If Claude Desktop is not running, it writes the file at once (`"status": "written"`) and opens
   Claude Desktop.
-- If it is running (it is, when you are Claude Desktop), the command returns at once with
-  `"status": "waiting"` and a `message`; nothing is written yet. A helper keeps running in the
-  background. It waits (up to 60 minutes; `--wait-minutes N` changes that) until **every** Claude
-  Desktop process is gone, not just one of its windows or helper processes, checks again 3
-  seconds later, then writes the file, opens Claude Desktop again (the Microsoft Store build
-  through its app id) and checks that a new Claude Desktop process really started. Tell the
-  person what step 5 says.
+- If it is running (it is, when you are Claude Desktop), the command returns at once (within a
+  few seconds, also when you capture its output) with `"status": "waiting"` and a `message`;
+  nothing is written yet. A helper keeps running in the background. It waits (up to 60 minutes;
+  `--wait-minutes N` changes that) until **every** Claude Desktop process is gone, not just one
+  of its windows or helper processes, checks again 3 seconds later, then writes the file, opens
+  Claude Desktop again (the Microsoft Store build through its app id) and checks that a new
+  Claude Desktop process really started.
+- **When you are running inside Claude Desktop**, finish the rest of this page first (step 4,
+  then everything of step 5 but this), because quitting ends the conversation. Then say this to
+  the person, in their language, as the very last thing:
+  *"Quit Claude Desktop from the tray icon now (not just close the window). It reopens by itself in a few seconds. If it has not reopened within a minute, open it yourself and write 'continue'."*
+  In the conversation after the restart, run `<cli> doctor` (step 4) and check that the new
+  servers are loaded: no `problems`, `claude-desktop` registered with `"thisCli": true`, and
+  `"thisCli": true` for every entry of `runningServers`. Don't rely on `register.log`.
 - If the helper gives up (the person never quit Claude Desktop), the registration stays
   **pending**: `mcp status` and `doctor` report it with the command that fixes it.
 - The helper also tells the person with a desktop notification (a Windows toast, a macOS
@@ -219,22 +228,59 @@ Report, briefly and in their language:
   is open;
 - that they must **restart you** so the two servers load (Claude Code: quit and reopen, or `/mcp`;
   Codex: quit and reopen; Claude Desktop: see below);
-- **when you are running inside Claude Desktop** and `mcp register` answered `"waiting"`, say
-  this, in their language, as the last thing before they act: *"Quit Claude Desktop from the tray
-  icon now (right-click the Claude icon by the clock, then Quit). It opens again by itself. If it
-  doesn't open again within a minute, open it yourself and tell me."* Quitting ends this
-  conversation. In the next one, run `<cli> doctor` and check that `problems` is empty, that
-  `claude-desktop` is registered with `"thisCli": true`, and that every entry of `runningServers`
-  has `"thisCli": true`. Don't rely on `register.log`;
+- **when you are running inside Claude Desktop** and `mcp register` (or `update`) answered
+  `"waiting"`, say this, in their language, as the last thing before they act:
+  *"Quit Claude Desktop from the tray icon now (not just close the window). It reopens by itself in a few seconds. If it has not reopened within a minute, open it yourself and write 'continue'."* (The tray icon is the Claude icon by the clock: right-click it, then Quit.)
+  Quitting ends this conversation. In the next one, run `<cli> doctor` and check that `problems`
+  is empty, that `claude-desktop` is registered with `"thisCli": true`, and that every entry of
+  `runningServers` has `"thisCli": true`. Don't rely on `register.log`;
 - how to open the app later: the launcher (or the desktop shortcut, if they asked for one). The
   `magicpic-app` server also starts it when needed;
 - what to say after the restart. For example: *"Mở ảnh mới nhất trong thư mục MagicPic trong app
   và cho tôi xem."* ("Open the newest photo in the MagicPic folder in the app and show it to
   me."). More example requests, in Vietnamese: [`docs/vi/art-of-seeing-va-mcp.md`](vi/art-of-seeing-va-mcp.md)
   and [`docs/vi/cai-dat-va-ket-noi.md`](vi/cai-dat-va-ket-noi.md);
-- that to update later, they paste the same setup prompt again: the installer replaces the
-  programs (also while they run), and `setup` and `mcp register` keep their settings. After an
-  update, `doctor` says whether a client still runs the old servers.
+- that to update later, they ask you to run `<cli> update` (see [Updating](#updating)). `doctor`
+  says when a newer release exists (`updateAvailable`).
+
+## Updating
+
+One command, from the installed program (it is also how to update after a source install, once
+a release exists):
+
+```sh
+<cli> update
+```
+
+It downloads the newest release for this machine (`--version v0.24.0` for another), refuses an
+archive whose checksum does not match, and installs both programs the way the installer does:
+it asks a running app to quit, and **changes nothing while a document has unsaved changes**
+(`"ok": false` with `unsaved` naming them: ask the person to save or close them, then run it
+again). A program still in use (the MCP servers the client keeps running) is renamed aside.
+`config.json`, the photo folder and the token are kept. Then it registers again every client that
+had the servers (Claude Desktop with `--restart`) and runs the new `doctor`. Expected:
+
+```json
+{
+  "ok": true,
+  "status": "updated",
+  "from": "0.24.0",
+  "to": "0.25.0",
+  "changes": [{"version": "0.25.0", "notes": "- …"}],
+  "registered": [{"client": "claude-desktop", "ok": true, "status": "waiting", "…": "…"}],
+  "doctor": {"ok": false, "problems": [{"problem": "Claude Desktop registration pending: …", "fix": "…"}]},
+  "next": ["Tell the person: quit Claude Desktop from the tray icon now …"]
+}
+```
+
+`"status": "up-to-date"` means there is nothing newer. When `registered` has Claude Desktop
+`"waiting"`, do what step 3 says for Claude Desktop: say `next` to the person as the last thing,
+and run `<cli> doctor` after the restart. A pending Claude Desktop registration in `doctor` is
+expected until then. Tell the person what changed, from `changes`.
+
+`doctor` reports `"updateAvailable": "v0.x.y"` when a newer release exists. It looks at most once
+a day, and `--no-update-check`, `MAGICPIC_NO_UPDATE_CHECK=1` or `"updateCheck": false` in
+`config.json` turn the check off.
 
 ## After the restart: using MagicPic
 
