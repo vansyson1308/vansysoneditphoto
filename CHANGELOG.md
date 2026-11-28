@@ -4,6 +4,8 @@ Notable changes to MagicPic. Releases are cut as described in [`docs/releasing.m
 
 ## Unreleased
 
+## 0.24.0 - 2026-11-28
+
 Faster installs and easier driving by AI agents, from an agent's report of setting MagicPic up
 on a Windows 10 laptop and editing four photos with it.
 
