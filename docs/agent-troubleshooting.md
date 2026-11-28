@@ -292,3 +292,16 @@ tool, and a bad value gets an error listing these forms.
   client again failed. Its `error` says why; run `<cli> mcp register --client <client>` (Claude
   Desktop: with `--restart`).
 
+## The starfield is hardly visible
+
+**Symptom:** `filter.render.starfield` ran (a new *Starfield* layer exists), but over a bright,
+overcast sky almost no star shows.
+
+**Why:** the stars are on a Screen layer, and Screen over near-white adds almost nothing.
+
+**Fix:** darken the sky first (a Curves or Levels adjustment layer below the stars), then raise
+`brightness` (up to 2), or pass `avoidBright` (0..1) so stars over the bright parts are dimmed and
+left out instead of lost in the white. `doc_histogram` with a `region` over the sky tells how
+bright it is (p50 above about 200 is too bright for stars). The look as a whole is in
+[`docs/recipes/fantasy.md`](recipes/fantasy.md).
+

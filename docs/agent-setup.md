@@ -304,9 +304,13 @@ The servers' own instructions explain the tools. The ones agents need most:
 - Ready-made dreamy elements: `filter.render.starfield`, `filter.render.starburst` and
   `filter.render.bokeh` (each on a new Screen layer, whatever layer is active; also in the app
   under Filter > Render), `filter.render.lensFlare {"ghosts": false, "halo": false}` for a sparkle
-  without the big ring, and the Color Lookup look `dreamy`
-  (`layer.newAdjustmentLayer.colorLookup {"lut": "dreamy"}`; `doc_inspect` shows `lut`).
-  `actions_play` applies one recipe to several open photos at once, with per-photo `overrides`.
+  without the big ring, and the Color Lookup looks `dreamy` and `fantasyPastel` (blue, violet and
+  pink; `layer.newAdjustmentLayer.colorLookup {"lut": "fantasyPastel"}`; `doc_inspect` shows
+  `lut`). Starfield and Bokeh take `falloff {"from": [x, y], "to": [x, y]}` (stars that fade out
+  above the roofline, bokeh only in the lower half). Starfield takes `glow` with `glowColor` (a
+  coloured halo on every star) and `avoidBright` (no stars over a bright sky).
+  `actions_play` applies one recipe to several open photos at once, with per-photo `overrides`:
+  [`docs/recipes/fantasy.md`](recipes/fantasy.md) is the whole look in one call.
 - Close a photo with `doc_close` (`discard: true` throws away unsaved changes; without it, a
   changed photo stays open and the error says so). If a call fails because a dialog is open, the
   error names the dialog and its choices; answer it with `control_call ui.dialog.confirm`.

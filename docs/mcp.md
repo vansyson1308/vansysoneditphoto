@@ -182,6 +182,9 @@ protocol messages. For `serve`, explicit credential flags require `--port` (or
   a failing step rolls that document back and the others still run (`stop_on_error` stops).
   Returns `{completed, failed, atomic, documents: [{document, index, name, revision, ok,
   result|error}]}`.
+- Recipes: [`docs/recipes/fantasy.md`](recipes/fantasy.md) is a whole look (grade, starfield
+  with falloff and glow, tapered stars, bokeh) as one `actions_play` call over several photos,
+  with per-photo overrides.
 - `doc_histogram`: read-only counts at full resolution of the composite, of one `layer` (alone,
   or with the layers below when `solo` is false) and/or a `region`: per channel (`luminosity`,
   `red`, `green`, `blue`, `alpha`; `channel` picks one) 256 `bins` on the 0–255 levels scale,

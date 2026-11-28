@@ -496,7 +496,7 @@ fn smooth(x: f32) -> f32 {
 }
 
 /// Generated looks shipped with MagicPic (procedural, CC0): `(id, label)`.
-pub const BUILTIN: [(&str, &str); 9] = [
+pub const BUILTIN: [(&str, &str); 10] = [
     ("warm", "Warm Filter"),
     ("cool", "Cool Filter"),
     ("tealOrange", "Teal & Orange"),
@@ -506,6 +506,7 @@ pub const BUILTIN: [(&str, &str); 9] = [
     ("monoContrast", "Mono High Contrast"),
     ("crossProcess", "Cross Process"),
     ("dreamy", "Dreamy Fantasy"),
+    ("fantasyPastel", "Fantasy Pastel"),
 ];
 
 /// The id of the built-in look titled `title` (its [`LutFile::title`]), or None.
@@ -559,6 +560,33 @@ pub fn builtin(id: &str) -> Option<LutFile> {
                 let tint = shadow[k] * (1.0 - t) + light[k] * t;
                 let soft = c[k] * 0.85 + 0.06;
                 (soft * 0.72 + tint * (0.12 + 0.88 * l) * 0.28).clamp(0.0, 1.0)
+            })
+        }),
+        "fantasyPastel" => Box::new(|c: [f32; 3]| {
+            // Pastel fantasy: blue shadows, violet midtones and pink highlights, the palette an
+            // artist asked for ("huyền ảo, tím xanh hồng"). Reds and yellows lean toward magenta
+            // (skin and lamps stay warm, never orange), a pastel colour wash of about a third is
+            // laid over them by luminance, and the blacks lift a little.
+            let l = luma(c);
+            let warm = (c[0] - c[2]).max(0.0) * (1.0 - (c[1] - c[0]).max(0.0));
+            let shifted = [c[0], c[1] - warm * 0.22, c[2] + warm * 0.3];
+            let blue = [0.38, 0.5, 0.92];
+            let violet = [0.66, 0.5, 0.94];
+            let pink = [1.0, 0.74, 0.9];
+            let t = smooth(l);
+            let tint: [f32; 3] = std::array::from_fn(|k| {
+                if t < 0.5 {
+                    blue[k] + (violet[k] - blue[k]) * (t * 2.0)
+                } else {
+                    violet[k] + (pink[k] - violet[k]) * (t * 2.0 - 1.0)
+                }
+            });
+            // The wash keeps the pixel's luminance, as a Color-mode layer does.
+            let tl = luma(tint).max(1e-3);
+            std::array::from_fn(|k| {
+                let wash = tint[k] * (l / tl);
+                let mixed = shifted[k] * 0.65 + wash * 0.35;
+                (0.05 + mixed * 0.92).clamp(0.0, 1.0)
             })
         }),
         _ /* crossProcess */ => Box::new(|c: [f32; 3]| [smooth(c[0]) * 1.05, c[1] * 1.1 - 0.03, c[2] * 0.7 + 0.15]),
@@ -1166,5 +1194,25 @@ DOMAIN_MAX 0.5 1 1
         assert!(light[0] > light[2] && light[2] > light[1], "pink highlights: {light:?}");
         assert!(sample(&l, [0.0; 3]).iter().all(|v| *v > 0.03), "lifted blacks");
         assert!(sample(&l, [1.0; 3]).iter().all(|v| *v < 1.0 && *v > 0.8), "soft, not clipped, highlights");
+    }
+
+    /// D4: the pastel fantasy palette: blue shadows, violet midtones, pink highlights; reds move
+    /// toward magenta (more blue than green), not toward orange; blacks lift a little.
+    #[test]
+    fn fantasy_pastel_is_blue_violet_pink_and_turns_reds_magenta() {
+        let l = builtin("fantasyPastel").unwrap();
+        assert_eq!(l.title, "Fantasy Pastel");
+        assert_eq!(builtin_id("Fantasy Pastel"), Some("fantasyPastel"));
+        let dark = sample(&l, [0.15; 3]);
+        assert!(dark[2] > dark[1] && dark[2] > dark[0], "blue shadows: {dark:?}");
+        let mid = sample(&l, [0.5; 3]);
+        assert!(mid[2] > mid[1] && mid[0] > mid[1], "violet midtones: {mid:?}");
+        let light = sample(&l, [0.9; 3]);
+        assert!(light[0] > light[1] && light[0] >= light[2] - 0.02 && light[2] > light[1], "pink highlights: {light:?}");
+        let red = sample(&l, [0.8, 0.25, 0.15]);
+        assert!(red[2] > red[1], "red leans magenta: {red:?}");
+        let yellow = sample(&l, [0.9, 0.8, 0.2]);
+        assert!(yellow[2] > 0.2 + 0.05, "yellow loses its orange cast: {yellow:?}");
+        assert!(sample(&l, [0.0; 3]).iter().all(|v| *v > 0.03), "lifted blacks");
     }
 }
