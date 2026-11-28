@@ -983,6 +983,7 @@ mod tests {
             token_file: "/home/a/.magicpic/control.token".into(),
             launcher: "/home/a/.magicpic/start-magicpic.sh".into(),
             start_app: true,
+            update_check: true,
         }
     }
 

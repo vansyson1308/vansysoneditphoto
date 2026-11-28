@@ -73,6 +73,33 @@ From testing an update on Windows 10 with the Microsoft Store build of Claude De
   the new servers, when it could not confirm the restart, and when it gives up or fails (a Windows
   toast, a macOS notification, `notify-send` elsewhere). `MAGICPIC_NO_NOTIFY=1` turns them off.
 
+### Updating with one command
+
+- `magicpic-cli update [--version vX]` updates an install from a release. It downloads this
+  machine's archive and `SHA256SUMS` and refuses an archive whose checksum does not match. It then
+  swaps both programs while they run, as `install --from` does, and refuses with nothing changed
+  while the app has unsaved documents. `config.json`, the photo folder and the token are kept.
+  Every client that had the servers is registered again (Claude Desktop with `--restart`), the new
+  `doctor` runs, and one JSON summary has `from`, `to`, `changes` (the CHANGELOG entries between),
+  `registered`, `doctor` and `next`. `--from <dir>` installs from a folder of release files,
+  `--force` reinstalls, `--no-register` skips the registrations.
+- `doctor` reports `updateAvailable` (the newer release's tag, or null). It looks at most once a
+  day (`~/.magicpic/update-check.json`). `--no-update-check`, `MAGICPIC_NO_UPDATE_CHECK=1` or
+  `"updateCheck": false` in `config.json` turn it off.
+- The release archives include `CHANGELOG.md`. `docs/releasing.md` lists the maintainer's steps to
+  cut and publish `v0.24.0`.
+- `install.ps1` makes no method call and sets no property, so it also runs where a system lockdown
+  policy refuses even `.Trim()` on a string. Its progress goes into its JSON (`install.notes`, with
+  `install.languageMode`), not to `[Console]::Error`. `MAGICPIC_INSTALL_FROM` installs from a
+  folder under `irm | iex`.
+- Tests: on Windows, `install.ps1` (with `-From`, through `Invoke-Expression`, and with a tampered
+  archive), the launcher and the documented `Start-Process` snippet run in Windows PowerShell 5.1
+  in Constrained Language Mode. On a CI runner that is a real system lockdown policy. On every OS,
+  a lint refuses method calls, property setters, `New-Object` and `[Console]` in `install.ps1` and
+  in the PowerShell snippets of the agent docs.
+- `agent-setup.md` step 3 tells an agent running inside Claude Desktop what to say before it quits
+  ("Quit Claude Desktop from the tray icon now …"), and to check with `doctor` afterwards.
+
 ### Bridge mode fixes
 
 From re-testing on 28 Nov 2026 with the app open (`magicpic-app`).

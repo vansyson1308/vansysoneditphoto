@@ -10,6 +10,7 @@ magicpic-cli setup                                   # photo folder, launcher, ~
 magicpic-cli mcp register --client claude-code       # or codex, or claude-desktop --restart
 magicpic-cli mcp status                              # what is registered, and whether its paths exist
 magicpic-cli doctor                                  # JSON health report; never prints the token
+magicpic-cli update                                  # the newest release, re-registered, then doctor
 ```
 
 `mcp register` merges only the `magicpic` and `magicpic-app` entries into the client's own file

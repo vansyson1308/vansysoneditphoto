@@ -48,6 +48,9 @@ pub(crate) struct Config {
     /// false), so `doctor` can tell a deliberate choice from an outdated registration.
     #[serde(default = "yes")]
     pub(crate) start_app: bool,
+    /// Whether `doctor` looks for a newer release (at most once a day). False turns it off.
+    #[serde(default = "yes")]
+    pub(crate) update_check: bool,
 }
 
 fn one() -> u32 {
@@ -120,6 +123,7 @@ impl Config {
             token_file: home.join(TOKEN_FILE),
             launcher: home.join(if cfg!(windows) { "start-magicpic.cmd" } else { "start-magicpic.sh" }),
             start_app: true,
+            update_check: true,
         })
     }
 
@@ -282,6 +286,19 @@ fn write_desktop_shortcut(launcher: &Path, app: &Path) -> Result<PathBuf> {
     Ok(path)
 }
 
+/// What `install.ps1` / `install.sh` hand setup to report (`MAGICPIC_INSTALL_NOTES`, one note per
+/// line, and `MAGICPIC_INSTALL_LANGUAGE_MODE`): `{notes, languageMode}`, or None outside an install.
+/// The installers keep stdout for this one JSON object, so their notes ride along in it.
+fn install_notes() -> Option<Value> {
+    let notes = std::env::var("MAGICPIC_INSTALL_NOTES").ok();
+    let mode = std::env::var("MAGICPIC_INSTALL_LANGUAGE_MODE").ok().filter(|m| !m.is_empty());
+    if notes.is_none() && mode.is_none() {
+        return None;
+    }
+    let notes: Vec<&str> = notes.as_deref().unwrap_or_default().lines().map(str::trim).filter(|l| !l.is_empty()).take(100).collect();
+    Some(json!({"notes": notes, "languageMode": mode}))
+}
+
 /// `magicpic-cli setup`: create the folders, the launcher and `config.json`; print the paths.
 pub(crate) fn setup(a: &SetupArgs, out: &mut dyn Write, err: &mut dyn Write) -> Result {
     let home = absolute(&magicpic_home()?);
@@ -339,6 +356,9 @@ pub(crate) fn setup(a: &SetupArgs, out: &mut dyn Write, err: &mut dyn Write) -> 
     }
     if a.start && app_exists {
         report["launch"] = launch_app(&config, Duration::from_secs(a.wait.unwrap_or(30)), err)?;
+    }
+    if let Some(install) = install_notes() {
+        report["install"] = install;
     }
     print_json_ascii(out, &report)?;
     if app_exists { Ok(()) } else { Err(CliError::Other("setup wrote its files, but the app was not found (see `error`)".into())) }
@@ -642,6 +662,7 @@ mod tests {
             token_file: "/h/control.token".into(),
             launcher: "/h/l".into(),
             start_app: true,
+            update_check: true,
         };
         assert_eq!(
             c.app_args(),

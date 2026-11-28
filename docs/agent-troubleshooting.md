@@ -145,7 +145,10 @@ the desktop app.
 
 **Symptom:** `New-Object System.Text.UTF8Encoding`, property setters or `[Console]::OutputEncoding
 = …` fail with "Cannot set property. Property setting is supported only on core types in this
-language mode."; `$ExecutionContext.SessionState.LanguageMode` says `ConstrainedLanguage`.
+language mode."; under a system lockdown policy even method calls on strings and objects fail
+(`$_.Line.Trim()`, `.Substring()`, `.ToString()`: "Method invocation is supported only on core
+types in this language mode"). `$ExecutionContext.SessionState.LanguageMode` says
+`ConstrainedLanguage`.
 
 **Why:** an application control policy (AppLocker, WDAC, some company images) restricts scripts.
 Windows PowerShell 5.1 also writes a BOM with `Set-Content -Encoding UTF8`, drops double quotes
@@ -153,9 +156,13 @@ from arguments to native programs, and a `.js` helper fails in a folder whose pa
 `package.json` says `"type": "module"`.
 
 **Fix:** none needed: the setup no longer asks you to script anything. `install.ps1` uses only
-`curl.exe`, `tar.exe` and core cmdlets, and every file (folders, launcher, `config.json`, client
-configs, desktop shortcut) is written by `magicpic-cli`, which you run with plain arguments. If a
-path has spaces, put it in double quotes as one argument.
+`curl.exe`, `tar.exe`, cmdlets, operators and property reads: no method calls and no property
+setters, and its progress goes into its JSON (`install.notes`, with `install.languageMode`)
+instead of `[Console]::Error`. CI runs it, the launcher and the PowerShell snippets of these pages
+in Windows PowerShell 5.1 under a system lockdown policy. Every file (folders, launcher,
+`config.json`, client configs, desktop shortcut) is written by `magicpic-cli`, which you run with
+plain arguments. To read a result, read the command's JSON; don't post-process it with method
+calls. If a path has spaces, put it in double quotes as one argument.
 
 ## "parse error: expected value at line 1 column 1" over stdio
 
@@ -271,4 +278,17 @@ for example `control_call ui.dialog.confirm {"dialog": "discard", "choice": "don
 
 **Fix:** update MagicPic. `document` now takes `0`, `"0"`, `{"index": 0}` or `{"id": n}` on every
 tool, and a bad value gets an error listing these forms.
+
+## `magicpic-cli update` refused
+
+- **`"unsaved": [...]`**: MagicPic has unsaved changes in those photos. Nothing was changed. Ask
+  the person to save or close them in MagicPic, then run `update` again.
+- **`checksum mismatch`**: the download is not the file the release lists. Nothing was changed.
+  Run it again; if it repeats, tell the person (the download may be tampered with or cut short).
+- **`"notFound": true`** (*no MagicPic release at …*): none is published yet, or not that version.
+  Build from source ([`agent-setup-source.md`](agent-setup-source.md)).
+- **`"status": "up-to-date"`**: nothing newer than the installed version; `--force` reinstalls.
+- **A `registered` entry with `"ok": false`**: the programs were updated, but registering that
+  client again failed. Its `error` says why; run `<cli> mcp register --client <client>` (Claude
+  Desktop: with `--restart`).
 

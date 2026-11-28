@@ -136,3 +136,8 @@ output: [agent-setup.md, step 1](agent-setup.md#1-install)). Then go on with
 
 Afterwards the person may free the space with `cargo clean` in the checkout: nothing registered
 points into `target/`. Keep the checkout if they want to update by pulling and rebuilding.
+
+**Once a release is published**, a source install updates like any other, without building:
+`~/.magicpic/bin/magicpic-cli update` downloads the release, swaps both programs while they run,
+keeps the settings and registers the clients again ([agent-setup.md, Updating](agent-setup.md#updating)).
+After that, the checkout and its `target/` folder are no longer needed.
