@@ -100,6 +100,24 @@ From testing an update on Windows 10 with the Microsoft Store build of Claude De
 - `agent-setup.md` step 3 tells an agent running inside Claude Desktop what to say before it quits
   ("Quit Claude Desktop from the tray icon now …"), and to check with `doctor` afterwards.
 
+### Creative workflow
+
+From the fantasy edits: round 2 needed a starfield faded toward the ground, a glow on each star,
+tapered four-point stars and bokeh only in the lower half, about 70 raw steps per photo.
+
+- `filter.render.starfield` and `filter.render.bokeh` take `falloff: {"from": [x, y], "to": [x,
+  y]}`: a linear fade in pixels, full at `from` and gone at `to` and beyond ("stars fade out above
+  the rooftop" is one parameter, not a gradient painted in Multiply).
+- `filter.render.starfield` takes `glow` (0..1) and `glowColor`: a soft coloured halo on every
+  star, in place of a duplicated, blurred and colourised glow layer.
+- `filter.render.starfield` takes `avoidBright` (0..1): it dims and then leaves out stars where the
+  picture below is bright, so a starfield over a bright overcast sky is not lost in the white.
+  The same seed places the same stars with or without these three, and the result has `drawn`.
+- A Color Lookup look `fantasyPastel`: blue shadows, violet midtones, pink highlights, with reds
+  and yellows leaning toward magenta.
+- `docs/recipes/fantasy.md`: the whole look with these commands, as one `actions_play` call over
+  several photos with per-photo star positions. A test plays it as written.
+
 ### Bridge mode fixes
 
 From re-testing on 28 Nov 2026 with the app open (`magicpic-app`).

@@ -729,3 +729,28 @@ async fn doc_close_refuses_unsaved_changes_unless_discarded_in_both_modes() {
     json_of(&call(&client, "doc_close", json!({"discard": true})).await);
     client.cancel().await.unwrap();
 }
+
+/// D5: the `actions_play` call in `docs/recipes/fantasy.md` runs as written on two photos, with
+/// its per-photo overrides: every step on both, and each element on a layer of its own.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_fantasy_recipe_plays_on_several_photos_as_documented() {
+    let page = std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/recipes/fantasy.md")).unwrap();
+    let after = page.split("<!-- recipe:").nth(1).expect("the recipe marker");
+    let block = after.split("```json").nth(1).and_then(|b| b.split("```").next()).expect("the recipe's JSON block");
+    let recipe: Value = serde_json::from_str(block).unwrap_or_else(|e| panic!("the recipe is not valid JSON ({e}):\n{block}"));
+    let client = connect(MagicpicMcp::headless()).await;
+    for name in ["street", "harbour"] {
+        json_of(&call(&client, "doc_new", json!({"width": 1600, "height": 1200, "name": name, "background": "black"})).await);
+    }
+    let r = json_of(&call(&client, "actions_play", recipe.clone()).await);
+    assert_eq!((r["completed"].as_u64(), r["failed"].as_u64()), (Some(2), Some(0)), "{r}");
+    for doc in 0..2 {
+        let inspect = json_of(&call(&client, "doc_inspect", json!({"document": doc})).await);
+        let text = inspect.to_string();
+        for layer in ["Starfield", "Starburst", "Bokeh"] {
+            assert!(text.contains(&format!("\"{layer}\"")), "document {doc} has a {layer} layer: {text}");
+        }
+        assert!(text.contains("\"fantasyPastel\""), "document {doc}: the grade names its look");
+    }
+    client.cancel().await.unwrap();
+}

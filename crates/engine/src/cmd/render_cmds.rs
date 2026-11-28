@@ -326,6 +326,89 @@ fn with_alpha(c: [f32; 4], a: f32) -> [f32; 4] {
     [c[0], c[1], c[2], (c[3] * a).clamp(0.0, 1.0)]
 }
 
+/// `falloff` `{"from": [x, y], "to": [x, y]}` in pixels (D1): a linear fade of what a renderer
+/// draws, full at `from` and gone at `to` and beyond, like a gradient on the layer. "Stars fade
+/// out above the rooftop" is `from` on the roofline and `to` higher up.
+struct Falloff {
+    from: (f32, f32),
+    along: (f32, f32),
+    length2: f32,
+}
+
+impl Falloff {
+    /// The strength at `(x, y)`: 1 on `from`'s side, 0 at `to` and beyond.
+    fn at(&self, x: f32, y: f32) -> f32 {
+        let t = ((x - self.from.0) * self.along.0 + (y - self.from.1) * self.along.1) / self.length2;
+        (1.0 - t).clamp(0.0, 1.0)
+    }
+}
+
+fn falloff(cmd: &str, p: &Value) -> Result<Option<Falloff>> {
+    let Some(v) = p.get("falloff").filter(|v| !v.is_null()) else { return Ok(None) };
+    let bad = || EngineError::Other(format!("{cmd}: `falloff` must be {{\"from\": [x, y], \"to\": [x, y]}} in pixels, two different points"));
+    let point = |k: &str| -> Option<(f32, f32)> {
+        let a = v.get(k)?.as_array().filter(|a| a.len() == 2)?;
+        let n = |i: usize| a.get(i)?.as_f64().filter(|n| n.is_finite() && n.abs() <= 1e6).map(|n| n as f32);
+        Some((n(0)?, n(1)?))
+    };
+    if v.as_object().is_some_and(|o| o.keys().any(|k| k != "from" && k != "to")) {
+        return Err(bad());
+    }
+    let (Some(from), Some(to)) = (point("from"), point("to")) else { return Err(bad()) };
+    let along = (to.0 - from.0, to.1 - from.1);
+    let length2 = along.0 * along.0 + along.1 * along.1;
+    if !(length2 >= 1e-6 && length2.is_finite()) {
+        return Err(bad());
+    }
+    Ok(Some(Falloff { from, along, length2 }))
+}
+
+/// The brightness of the picture under `area` (D3), from a reduced composite (at most 512 px a
+/// side): 0..1 by Photoshop's luminosity weights, as `document.histogram` counts it.
+struct Brightness {
+    area: Rect,
+    w: usize,
+    h: usize,
+    lum: Vec<f32>,
+}
+
+impl Brightness {
+    /// Longest side of the reduced composite.
+    const SIDE: f32 = 512.0;
+
+    fn of(s: &Session, area: Rect) -> Result<Brightness> {
+        let st = s.active().ok_or(EngineError::NoDocument)?;
+        let (aw, ah) = (area.width().max(1) as f32, area.height().max(1) as f32);
+        let k = (Self::SIDE / aw.max(ah)).min(1.0);
+        let (w, h) = (((aw * k).ceil() as u32).max(1), ((ah * k).ceil() as u32).max(1));
+        let buf = magicpic_compose::render_reduced_rect(&st.doc, area, w, h);
+        let lum = buf
+            .into_px()
+            .iter()
+            .map(|q| if q.iter().all(|v| v.is_finite()) { (0.30 * q[0] + 0.59 * q[1] + 0.11 * q[2]).clamp(0.0, 1.0) } else { 0.0 })
+            .collect();
+        Ok(Brightness { area, w: w as usize, h: h as usize, lum })
+    }
+
+    fn at(&self, x: f32, y: f32) -> f32 {
+        let fx = ((x - self.area.x0 as f32) / self.area.width().max(1) as f32 * self.w as f32).floor();
+        let fy = ((y - self.area.y0 as f32) / self.area.height().max(1) as f32 * self.h as f32).floor();
+        let (ix, iy) = ((fx.max(0.0) as usize).min(self.w.saturating_sub(1)), (fy.max(0.0) as usize).min(self.h.saturating_sub(1)));
+        self.lum.get(iy * self.w + ix).copied().unwrap_or(0.0)
+    }
+}
+
+/// How much of a star `avoidBright` `a` (0..1) keeps over brightness `l`: everything where the
+/// picture is darker than `1 - a/2 - 0.15`, nothing where it is brighter than `1 - a/2`, a linear
+/// fade between. At 1 a star over a sky brighter than mid-grey is gone.
+fn keep_over(l: f32, a: f32) -> f32 {
+    if a <= 0.0 {
+        return 1.0;
+    }
+    let threshold = 1.0 - 0.5 * a;
+    ((threshold - l) / 0.15).clamp(0.0, 1.0)
+}
+
 /// The params `draw` reads, with `newLayer` on unless the caller turned it off.
 fn on_new_layer(p: &Value) -> Value {
     let mut m = p.as_object().cloned().unwrap_or_default();
@@ -336,17 +419,25 @@ fn on_new_layer(p: &Value) -> Value {
 /// `filter.render.starfield`: many small stars of varied size and brightness.
 fn run_starfield(s: &mut Session, p: &Value) -> Result<Value> {
     const CMD: &str = "filter.render.starfield";
-    only(CMD, p, &["density", "sizeRange", "seed", "color", "brightness", "region", "newLayer", "layer"])?;
+    only(CMD, p, &["density", "sizeRange", "seed", "color", "brightness", "region", "falloff", "glow", "glowColor", "avoidBright", "newLayer", "layer"])?;
     let density = number(CMD, p, "density", 600.0, 0.0, 20_000.0)?;
     let (r0, r1) = span(CMD, p, "sizeRange", (0.4, 2.2), 0.1, 50.0)?;
     let brightness = number(CMD, p, "brightness", 1.0, 0.0, 2.0)?;
     let colour = colour_param(CMD, p, "color")?;
+    let glow = number(CMD, p, "glow", 0.0, 0.0, 1.0)?;
+    let glow_colour = colour_param(CMD, p, "glowColor")?;
+    let avoid = number(CMD, p, "avoidBright", 0.0, 0.0, 1.0)?;
+    let fade = falloff(CMD, p)?;
     let seed = seed(CMD, p)?;
     let area = region(CMD, s, p)?;
+    let under = if avoid > 0.0 { Some(Brightness::of(s, area)?) } else { None };
     let pixels = f64::from(area.width()) * f64::from(area.height());
-    let count = ((f64::from(density) * pixels / 1e6).round() as usize).min(MAX_ELEMENTS / 2);
+    // A core, a glow for the big ones, and a coloured halo with `glow`.
+    let per_star = if glow > 0.0 { 3 } else { 2 };
+    let count = ((f64::from(density) * pixels / 1e6).round() as usize).min(MAX_ELEMENTS / per_star);
     let mut rng = Rng::new(seed);
-    let mut prims = Vec::with_capacity(count * 2);
+    let mut prims = Vec::with_capacity(count * per_star);
+    let mut drawn = 0usize;
     for _ in 0..count {
         let x = rng.between(area.x0 as f32, area.x1 as f32);
         let y = rng.between(area.y0 as f32, area.y1 as f32);
@@ -354,6 +445,10 @@ fn run_starfield(s: &mut Session, p: &Value) -> Result<Value> {
         let t = rng.unit().powi(3);
         let r = r0 + (r1 - r0) * t;
         let light = ((0.25 + 0.75 * rng.unit()) * (0.6 + 0.4 * t) * brightness).min(1.0);
+        // Faded toward `falloff.to` and over bright sky; the random draws above stay the same,
+        // so the same seed places the same stars with or without these.
+        let keep = fade.as_ref().map_or(1.0, |f| f.at(x, y)) * under.as_ref().map_or(1.0, |b| keep_over(b.at(x, y), avoid));
+        let light = light * keep;
         let tint = colour.unwrap_or_else(|| {
             let k = rng.unit();
             if k < 0.15 {
@@ -364,6 +459,11 @@ fn run_starfield(s: &mut Session, p: &Value) -> Result<Value> {
                 [1.0, 1.0, 1.0, 1.0]
             }
         });
+        // The tint was drawn above either way, so a skipped star leaves the sequence as it was.
+        if keep <= 0.002 {
+            continue;
+        }
+        drawn += 1;
         // A star smaller than a pixel lights its pixel by its area instead.
         let (radius, alpha) = if r < 1.0 { (1.0, light * r) } else { (r, light) };
         let mut core = Prim::ellipse((x, y), radius, radius, 0.0, with_alpha(tint, alpha), with_alpha(tint, alpha * 0.15));
@@ -376,9 +476,19 @@ fn run_starfield(s: &mut Session, p: &Value) -> Result<Value> {
             glow.blend = Blend::Add;
             prims.push(glow);
         }
+        // D2: a soft coloured halo on every star, as the hand-made glow layer (a copy blurred
+        // 7 px, brightened, colourised) gave: a few pixels wide even for the smallest stars.
+        if glow > 0.0 {
+            let c = glow_colour.unwrap_or(tint);
+            let halo_r = (r * 5.0).max(3.0) * (0.6 + 0.4 * glow);
+            let mut halo = Prim::ellipse((x, y), halo_r, halo_r, 0.0, with_alpha(c, light * glow * 0.45), with_alpha(c, 0.0));
+            halo.soft = halo_r * 0.7;
+            halo.blend = Blend::Add;
+            prims.push(halo);
+        }
     }
     let p = on_new_layer(p);
-    draw_with(s, "Starfield", &p, prims, json!({"stars": count, "seed": seed}), Some(magicpic_color::BlendMode::Screen))
+    draw_with(s, "Starfield", &p, prims, json!({"stars": count, "drawn": drawn, "seed": seed}), Some(magicpic_color::BlendMode::Screen))
 }
 
 /// One Starburst point: `{x, y, size?, rayLength?, angle?, color?}`.
@@ -486,8 +596,9 @@ fn run_starburst(s: &mut Session, p: &Value) -> Result<Value> {
 /// `filter.render.bokeh`: soft out-of-focus discs of light.
 fn run_bokeh(s: &mut Session, p: &Value) -> Result<Value> {
     const CMD: &str = "filter.render.bokeh";
-    only(CMD, p, &["count", "sizeRange", "softness", "colors", "opacity", "seed", "region", "newLayer", "layer"])?;
+    only(CMD, p, &["count", "sizeRange", "softness", "colors", "opacity", "seed", "region", "falloff", "newLayer", "layer"])?;
     let area = region(CMD, s, p)?;
+    let fade = falloff(CMD, p)?;
     let short = area.width().min(area.height()) as f32;
     let count = number(CMD, p, "count", 40.0, 0.0, 5_000.0)?.round() as usize;
     // Proportional to the image, with no pixel floor: the Filter dialog previews on a reduced
@@ -513,7 +624,10 @@ fn run_bokeh(s: &mut Session, p: &Value) -> Result<Value> {
         let r = rng.between(r0, r1);
         let pick = (rng.unit() * colours.len() as f32) as usize;
         let col = colours.get(pick.min(colours.len().saturating_sub(1))).copied().unwrap_or([1.0; 4]);
-        let a = opacity * rng.between(0.6, 1.0);
+        let a = opacity * rng.between(0.6, 1.0) * fade.as_ref().map_or(1.0, |f| f.at(x, y));
+        if a <= 0.001 {
+            continue;
+        }
         // Out-of-focus highlights are flat with a slightly brighter rim.
         let mut disc = Prim::ellipse((x, y), r, r, 0.0, with_alpha(col, a * 0.75), with_alpha(col, a));
         disc.soft = (r * softness).max(1.0);
@@ -566,7 +680,7 @@ pub fn specs() -> Vec<CommandSpec> {
             label: "Starfield…",
             menu: &["Filter", "Render"],
             shortcut: None,
-            params: r##"{"density":0..20000=600,"sizeRange":[min,max]=[0.4,2.2],"brightness":0..2=1,"color":color,"seed":u32=0,"region":{"x","y","width","height"}?,"newLayer":bool=true} → {layer,newLayer,bounds,primitives,stars,seed} (density: stars per megapixel; sizeRange: star radius in px, 0.1..50; color: default white with a few blue and warm stars; draws on a new Screen layer unless newLayer is false, whatever layer is active; many faint small stars, few bright ones, the bigger ones with a glow; a Channels-panel `target` is ignored)"##,
+            params: r##"{"density":0..20000=600,"sizeRange":[min,max]=[0.4,2.2],"brightness":0..2=1,"color":color,"glow":0..1=0,"glowColor":color,"avoidBright":0..1=0,"falloff":{"from":[x,y],"to":[x,y]}?,"seed":u32=0,"region":{"x","y","width","height"}?,"newLayer":bool=true} → {layer,newLayer,bounds,primitives,stars,drawn,seed} (density: stars per megapixel; sizeRange: star radius in px, 0.1..50; color: default white with a few blue and warm stars; glow: a soft halo around every star, in glowColor (default the star's colour), e.g. 0.6 with "#d080ff" for a violet glow; avoidBright: dims and then skips stars where the picture below is bright (at 1, none over a sky brighter than mid-grey; Screen on a near-white sky shows nothing anyway); falloff: a linear fade in px, full at `from`, gone at `to` and beyond (stars fading out above a roofline: `from` on the roof, `to` higher); the same seed places the same stars with or without glow, avoidBright and falloff; draws on a new Screen layer unless newLayer is false, whatever layer is active; many faint small stars, few bright ones, the bigger ones with a glow; a Channels-panel `target` is ignored)"##,
             enabled: has_doc,
             run: run_starfield,
             journal: true,
@@ -586,7 +700,7 @@ pub fn specs() -> Vec<CommandSpec> {
             label: "Bokeh…",
             menu: &["Filter", "Render"],
             shortcut: None,
-            params: r##"{"count":0..5000=40,"sizeRange":[min,max]?,"softness":0..1=0.3,"colors":[color,…]?,"opacity":0..1=0.35,"seed":u32=0,"region":{"x","y","width","height"}?,"newLayer":bool=true} → {layer,newLayer,bounds,primitives,discs,seed} (sizeRange: disc radius in px, 1..2000, default 1.5% to 6% of the short side; colors: 1..64, default warm, blue and pink; soft out-of-focus discs with a slightly brighter rim, on a new Screen layer unless newLayer is false, whatever layer is active; a Channels-panel `target` is ignored)"##,
+            params: r##"{"count":0..5000=40,"sizeRange":[min,max]?,"softness":0..1=0.3,"colors":[color,…]?,"opacity":0..1=0.35,"falloff":{"from":[x,y],"to":[x,y]}?,"seed":u32=0,"region":{"x","y","width","height"}?,"newLayer":bool=true} → {layer,newLayer,bounds,primitives,discs,seed} (sizeRange: disc radius in px, 1..2000, default 1.5% to 6% of the short side; colors: 1..64, default warm, blue and pink; falloff: a linear fade in px, full at `from`, gone at `to` and beyond (bokeh only in the lower half: `from` at the bottom, `to` at the middle; or use `region`); soft out-of-focus discs with a slightly brighter rim, on a new Screen layer unless newLayer is false, whatever layer is active; a Channels-panel `target` is ignored)"##,
             enabled: has_doc,
             run: run_bokeh,
             journal: true,
@@ -974,5 +1088,127 @@ mod tests {
             panic!("Lens Flare params")
         };
         assert!(halo && ghosts);
+    }
+
+    /// The new layer's pixels (RGBA) over the canvas, and the sum of their alpha in two halves.
+    fn new_layer_light(s: &Session, w: i32, h: i32) -> (Vec<f32>, f32, f32) {
+        let d = s.active().unwrap();
+        let px = d.doc.layer(d.active_layer.unwrap()).unwrap().surface().unwrap().read_region(Rect::new(0, 0, w, h));
+        let (mut top, mut bottom) = (0.0, 0.0);
+        for (i, p) in px.as_chunks::<4>().0.iter().enumerate() {
+            if (i as i32 / w) < h / 2 {
+                top += p[3];
+            } else {
+                bottom += p[3];
+            }
+        }
+        (px, top, bottom)
+    }
+
+    /// D1: `falloff` fades Starfield and Bokeh linearly from `from` (full) to `to` (gone): stars
+    /// that fade out above a roofline, bokeh only in the lower half. Bad values are refused.
+    #[test]
+    fn falloff_fades_starfield_and_bokeh_toward_its_end() {
+        let (w, h) = (160, 120);
+        for (id, params) in
+            [("filter.render.starfield", json!({"density": 20000, "seed": 5})), ("filter.render.bokeh", json!({"count": 400, "seed": 5, "sizeRange": [2, 4]}))]
+        {
+            let mut s = session(8);
+            s.execute(id, params.clone()).unwrap();
+            let (_, top0, bottom0) = new_layer_light(&s, w, h);
+            let mut faded = params.clone();
+            // Full at the bottom edge, gone at the middle line.
+            faded["falloff"] = json!({"from": [80, 120], "to": [80, 60]});
+            s.execute(id, faded).unwrap();
+            let (px, top, bottom) = new_layer_light(&s, w, h);
+            assert!(top0 > 1.0 && bottom0 > 1.0, "{id}: unfaded light in both halves");
+            // Discs and star glows reach a few pixels past the `to` line, nothing further.
+            let above: f32 = px.as_chunks::<4>().0.iter().enumerate().filter(|(i, _)| (*i as i32 / w) < 50).map(|(_, p)| p[3]).sum();
+            assert!(above < top0 * 0.02, "{id}: nothing well above the line `to` ({above} of {top0})");
+            assert!(top < top0 * 0.2 && bottom > bottom0 * 0.3 && bottom < bottom0, "{id}: top {top0} -> {top}, bottom {bottom0} -> {bottom}");
+            // Lighter toward `from`: the lowest quarter keeps more than the quarter above it.
+            let band = |y0: i32, y1: i32| -> f32 {
+                px.as_chunks::<4>().0.iter().enumerate().filter(|(i, _)| (y0..y1).contains(&(*i as i32 / w))).map(|(_, p)| p[3]).sum()
+            };
+            assert!(band(90, 120) > band(60, 90), "{id}: a gradient toward `from`");
+            for bad in [
+                json!({"from": [0, 0]}),
+                json!({"from": [1, 1], "to": [1, 1]}),
+                json!({"from": [0, "a"], "to": [1, 1]}),
+                json!([0, 1]),
+                json!({"from": [0, 0], "to": [1, 1], "x": 1}),
+                json!({"from": [0, 1e300], "to": [1, 1]}),
+            ] {
+                let mut p = params.clone();
+                p["falloff"] = bad.clone();
+                assert!(s.execute(id, p).is_err(), "{id} falloff {bad}");
+            }
+        }
+    }
+
+    /// D2: `glow` puts a soft halo of `glowColor` around every star, as the hand-made glow layer
+    /// did: more lit pixels, in the glow's colour, with the stars in the same places.
+    #[test]
+    fn starfield_glow_adds_a_coloured_halo_around_each_star() {
+        let (w, h) = (160, 120);
+        let mut s = session(8);
+        let plain = s.execute("filter.render.starfield", json!({"density": 400, "seed": 9, "color": "#ffffff"})).unwrap();
+        let (px0, ..) = new_layer_light(&s, w, h);
+        let glowing = s.execute("filter.render.starfield", json!({"density": 400, "seed": 9, "color": "#ffffff", "glow": 1, "glowColor": "#c060ff"})).unwrap();
+        let (px1, ..) = new_layer_light(&s, w, h);
+        assert_eq!(plain["stars"], glowing["stars"], "the same stars");
+        let lit = |px: &[f32]| px.as_chunks::<4>().0.iter().filter(|p| p[3] > 0.01).count();
+        assert!(lit(&px1) > lit(&px0) * 2, "halos: {} -> {} lit pixels", lit(&px0), lit(&px1));
+        // Where only the halo lights the layer it is violet: more blue than green, more red than green.
+        let halo_only: Vec<&[f32; 4]> =
+            px1.as_chunks::<4>().0.iter().zip(px0.as_chunks::<4>().0).filter(|(g, p)| g[3] > 0.02 && p[3] < 0.002).map(|(g, _)| g).collect();
+        assert!(!halo_only.is_empty());
+        let violet = halo_only.iter().filter(|p| p[2] > p[1] && p[0] > p[1]).count();
+        assert!(violet * 10 > halo_only.len() * 9, "{violet} of {} halo pixels are violet", halo_only.len());
+        for bad in [json!({"glow": 2}), json!({"glow": -0.1}), json!({"glowColor": "pink"})] {
+            assert!(s.execute("filter.render.starfield", bad.clone()).is_err(), "{bad}");
+        }
+    }
+
+    /// D3: `avoidBright` dims, then skips, stars where the picture below is bright: over a
+    /// near-white sky (where Screen shows nothing anyway) there are none at 1, over the dark half
+    /// they stay; at 0 both halves get stars.
+    #[test]
+    fn starfield_avoids_a_bright_sky() {
+        let (w, h) = (160, 120);
+        let mut s = session(8);
+        // Left half near-white, right half dark.
+        s.execute("select.rect", json!({"x": 0, "y": 0, "width": 80, "height": 120})).unwrap();
+        s.execute("edit.fill", json!({"contents": "color", "color": "#f0f0f0"})).unwrap();
+        s.execute("select.inverse", json!({})).unwrap();
+        s.execute("edit.fill", json!({"contents": "color", "color": "#101020"})).unwrap();
+        s.execute("select.deselect", json!({})).unwrap();
+        let halves = |s: &Session| {
+            let d = s.active().unwrap();
+            let px = d.doc.layer(d.active_layer.unwrap()).unwrap().surface().unwrap().read_region(Rect::new(0, 0, w, h));
+            let (mut left, mut right) = (0.0f32, 0.0f32);
+            for (i, p) in px.as_chunks::<4>().0.iter().enumerate() {
+                if (i as i32 % w) < 76 {
+                    left += p[3];
+                } else if (i as i32 % w) >= 84 {
+                    right += p[3];
+                }
+            }
+            (left, right)
+        };
+        let r = s.execute("filter.render.starfield", json!({"density": 6000, "seed": 2})).unwrap();
+        let (left0, right0) = halves(&s);
+        assert!(left0 > 1.0 && right0 > 1.0);
+        // Without the first sky: its stars are bright spots right where the same seed puts these.
+        s.execute("edit.undo", json!({})).unwrap();
+        let r1 = s.execute("filter.render.starfield", json!({"density": 6000, "seed": 2, "avoidBright": 1})).unwrap();
+        let (left, right) = halves(&s);
+        assert!(left < left0 * 0.02, "no stars over the bright half: {left0} -> {left}");
+        assert!(right > right0 * 0.9, "the dark half keeps its stars: {right0} -> {right}");
+        assert_eq!(r["stars"], r1["stars"]);
+        assert!(r1["drawn"].as_u64().unwrap() < r["drawn"].as_u64().unwrap(), "{r} {r1}");
+        for bad in [json!({"avoidBright": 1.5}), json!({"avoidBright": "yes"})] {
+            assert!(s.execute("filter.render.starfield", bad.clone()).is_err(), "{bad}");
+        }
     }
 }
