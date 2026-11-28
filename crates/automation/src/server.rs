@@ -124,11 +124,11 @@ impl<'de> Deserialize<'de> for DocSelector {
 #[serde(untagged)]
 #[allow(dead_code)]
 enum DocRefSchema {
-    /// Tab index from `session_list` or `doc_open`.
+    /// Tab index from session_list or doc_open.
     Index(usize),
     /// The tab index as a numeric string.
     Numeric(String),
-    /// `{"index": n}` or `{"id": n}`.
+    /// {"index": n} or {"id": n}.
     Selector(DocSelectorSchema),
 }
 
@@ -136,10 +136,12 @@ enum DocRefSchema {
 #[serde(deny_unknown_fields)]
 #[allow(dead_code)]
 struct DocSelectorSchema {
-    /// Tab index from `session_list` or `doc_open`.
+    /// Tab index from session_list or doc_open.
     #[serde(default)]
     index: Option<usize>,
-    /// Document id from `session_list` or `doc_open` (stays the same while it is open).
+    // No backticks in this text: tests read backticked words in an `id` description as command
+    // ids (`command_ids_in_tool_schemas_exist`).
+    /// Document id from session_list or doc_open (stays the same while it is open).
     #[serde(default)]
     id: Option<u64>,
 }
