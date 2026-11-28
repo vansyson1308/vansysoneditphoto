@@ -128,18 +128,44 @@ fn is_ghost(e: &Radial) -> bool {
     e.t.abs() > 0.02
 }
 
+/// Which parts of the flare are drawn besides its core and streaks.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Parts {
+    /// The reflections (rings and discs) along the axis across the frame.
+    pub ghosts: bool,
+    /// The big thin ring around the core (and the far ends of its glow and rays). Without it the
+    /// core's light fades out by [`core_radius`].
+    pub halo: bool,
+}
+
+/// How far (in flare units, 1/800 of the image width) the core's glow and rays reach when the
+/// halo is off: 1.2 units per percent of brightness, so 120 units (15 % of the image width) at
+/// 100 %. The measured halo ring lies beyond 480 units at every lens and brightness.
+pub fn core_radius(brightness: f32) -> f32 {
+    1.2 * brightness.clamp(10.0, 300.0)
+}
+
+/// The weight of the core's light at `d` flare units from the centre without the halo: full up
+/// to 60 % of `radius`, fading smoothly to nothing at `radius`.
+fn core_fade(d: f32, radius: f32) -> f32 {
+    1.0 - smoothstep(radius * 0.6, radius, d)
+}
+
 /// Adds `weight` times the light of one level into `light` (the output tile, row-major). Without
 /// `ghosts` only the flare's core is drawn: its glows, rings, streaks and rays, none of the
-/// reflections across the frame.
-fn add_level(level: &Level, weight: f32, g: &Geometry, light: &mut [[f32; 3]], ghosts: bool) {
+/// reflections across the frame. Without `halo` the core's glows and rays end within `core`
+/// flare units of the centre.
+fn add_level(level: &Level, weight: f32, g: &Geometry, light: &mut [[f32; 3]], parts: Parts, core: f32) {
     if weight <= 0.0 {
         return;
     }
+    let Parts { ghosts, halo } = parts;
     let (w, h) = g.size;
     let (ox, oy) = g.origin;
     // Radial elements, each only over the pixels it can reach.
     for e in level.radial.iter().filter(|e| ghosts || !is_ghost(e)) {
-        let Some(reach) = e.knots.last().map(|k| k.0 * g.unit) else { continue };
+        let limit = !halo && !is_ghost(e);
+        let Some(reach) = e.knots.last().map(|k| if limit { k.0.min(core) } else { k.0 } * g.unit) else { continue };
         let p = g.point(e.t, e.perp);
         let x0 = ((p.0 - reach - ox).floor().max(0.0) as usize).min(w);
         let x1 = ((p.0 + reach - ox).ceil().max(0.0) as usize).min(w);
@@ -149,11 +175,13 @@ fn add_level(level: &Level, weight: f32, g: &Geometry, light: &mut [[f32; 3]], g
             let fy = oy + y as f32 + 0.5 - p.1;
             for x in x0..x1 {
                 let fx = ox + x as f32 + 0.5 - p.0;
-                if let Some(v) = profile(e.knots, fx.hypot(fy) / g.unit)
+                let d = fx.hypot(fy) / g.unit;
+                if let Some(v) = profile(e.knots, d)
                     && let Some(px) = light.get_mut(y * w + x)
                 {
+                    let k = if limit { weight * core_fade(d, core) } else { weight };
                     for (p, v) in px.iter_mut().zip(v) {
-                        *p += weight * v;
+                        *p += k * v;
                     }
                 }
             }
@@ -184,8 +212,11 @@ fn add_level(level: &Level, weight: f32, g: &Geometry, light: &mut [[f32; 3]], g
 
     // Rays: walk each ray in short steps and light every pixel it crosses once.
     for r in level.rays {
+        if !halo && r.r0 >= core {
+            continue;
+        }
         let (sin, cos) = r.angle.to_radians().sin_cos();
-        let (r0, r1) = (r.r0 * g.unit, r.r1 * g.unit);
+        let (r0, r1) = (r.r0 * g.unit, if halo { r.r1 } else { r.r1.min(core) } * g.unit);
         let length = (r1 - r0).max(1e-6);
         let fade = r.fade.max(1e-3);
         // Skip a ray whose segment misses this tile: none of its samples can land inside it.
@@ -208,7 +239,10 @@ fn add_level(level: &Level, weight: f32, g: &Geometry, light: &mut [[f32; 3]], g
                 continue;
             }
             let pos = (rad - r0) / length;
-            let env = weight * ((pos.min(1.0 - pos)) / fade).clamp(0.0, 1.0);
+            let mut env = weight * ((pos.min(1.0 - pos)) / fade).clamp(0.0, 1.0);
+            if !halo {
+                env *= core_fade(rad / g.unit, core);
+            }
             if let Some(v) = light.get_mut(ly as usize * w + lx as usize) {
                 for (p, c) in v.iter_mut().zip(r.rgb) {
                     *p += env * c;
@@ -218,7 +252,7 @@ fn add_level(level: &Level, weight: f32, g: &Geometry, light: &mut [[f32; 3]], g
     }
 }
 
-pub(crate) fn lens_flare(src: &Image, out: Rect, ctx: &Ctx, brightness: f32, centre: (f32, f32), lens: LensType, ghosts: bool) -> Vec<f32> {
+pub(crate) fn lens_flare(src: &Image, out: Rect, ctx: &Ctx, brightness: f32, centre: (f32, f32), lens: LensType, parts: Parts) -> Vec<f32> {
     let n = src.ch;
     let b = ctx.bounds;
     let (bw, bh) = (b.width() as f32, b.height() as f32);
@@ -237,10 +271,11 @@ pub(crate) fn lens_flare(src: &Image, out: Rect, ctx: &Ctx, brightness: f32, cen
     let g = Geometry { centre: c, axis, normal, unit: (bw / 800.0).max(1e-6), origin: (out.x0 as f32, out.y0 as f32), size: (w, h) };
 
     let mut light = vec![[0.0f32; 3]; w * h];
+    let core = core_radius(brightness);
     if let Some((lo, hi, f)) = bracket(levels(lens), brightness.clamp(10.0, 300.0)) {
-        add_level(lo, 1.0 - f, &g, &mut light, ghosts);
+        add_level(lo, 1.0 - f, &g, &mut light, parts, core);
         if !std::ptr::eq(lo, hi) {
-            add_level(hi, f, &g, &mut light, ghosts);
+            add_level(hi, f, &g, &mut light, parts, core);
         }
     }
 

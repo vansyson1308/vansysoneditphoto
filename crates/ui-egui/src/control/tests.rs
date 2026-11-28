@@ -2675,3 +2675,100 @@ fn shift_right_menu_choose_rejects_bad_choices_and_sets_the_tool() {
     shift_right(&mut app, &ctx, "magicEraser");
     assert!(inspect(&app, &ctx)["brushModeMenu"].is_null());
 }
+
+/// B1: over the control channel (MCP bridge mode) the shell added its Layers-panel mask target to
+/// every `filter.*` command, and Starfield, Starburst and Bokeh refused `target`. They now run
+/// whatever layer is active, through `engine.execute` (command_run, a plain command_batch), an
+/// atomic batch (`document.transaction`) and the Filter > Render menu's dialog, each making
+/// exactly one new Screen layer.
+#[test]
+fn own_layer_renderers_run_over_the_control_channel_from_any_active_layer() {
+    let ctx = egui::Context::default();
+    let calls = [
+        ("filter.render.starfield", json!({"density": 2000, "seed": 3})),
+        ("filter.render.starburst", json!({"points": [{"x": 20, "y": 20, "size": 3}]})),
+        ("filter.render.bokeh", json!({"count": 8})),
+    ];
+    type Make = fn(&mut MagicpicApp);
+    let kinds: [(&str, Make); 6] = [
+        ("pixel", |_| {}),
+        ("adjustment", |app| {
+            app.run("layer.newAdjustmentLayer.invert", json!({})).unwrap();
+        }),
+        ("fill", |app| {
+            app.run("layer.newFillLayer.solidColor", json!({"color": "#204080"})).unwrap();
+        }),
+        ("group", |app| {
+            app.run("layer.new.group", json!({})).unwrap();
+        }),
+        ("text", |app| {
+            app.run("type.create", json!({"x": 4, "y": 20, "text": "Hi", "size": 12})).unwrap();
+        }),
+        ("smart object", |app| {
+            app.run("edit.fill", json!({"contents": "color", "color": "#808080"})).unwrap();
+            app.run("layer.smartObjects.convertToSmartObject", json!({})).unwrap();
+        }),
+    ];
+    let layer_count = |app: &MagicpicApp| app.session.active().unwrap().doc.walk().len();
+    let screen_on_top = |app: &MagicpicApp| {
+        let st = app.session.active().unwrap();
+        st.doc.layer(st.active_layer.unwrap()).is_some_and(|l| l.blend == magicpic_color::BlendMode::Screen)
+    };
+    for (id, params) in &calls {
+        for (kind, make) in &kinds {
+            for path in ["engine.execute", "document.transaction", "menu"] {
+                let mut app = MagicpicApp::new(magicpic_engine::Session::new(), crate::Services::default());
+                app.run("file.new", json!({"width": 64, "height": 48})).unwrap();
+                app.run("layer.new.layer", json!({})).unwrap();
+                make(&mut app);
+                assert!(app.with_mask_target(id, json!({})).get("target").is_none(), "{id} on {kind}: no target added");
+                let before = layer_count(&app);
+                let r = match path {
+                    "engine.execute" => call(&mut app, &ctx, "engine.execute", json!({"command": id, "params": params})),
+                    "document.transaction" => {
+                        call(&mut app, &ctx, "engine.execute", json!({"command": "document.transaction", "params": {"steps": [{"id": id, "params": params}]}}))
+                    }
+                    _ => {
+                        let opened = call(&mut app, &ctx, "ui.menu.invoke", json!({"id": id}));
+                        assert_eq!(opened["ok"], true, "{id} on {kind}: the menu item opens: {opened}");
+                        let dialog = opened["result"]["dialog"].clone();
+                        assert!(dialog.is_u64(), "{id} on {kind}: Filter > Render > {id} has a dialog: {opened}");
+                        call(&mut app, &ctx, "ui.dialog.confirm", json!({"dialog": dialog}))
+                    }
+                };
+                assert_eq!(r["ok"], true, "{id} on a {kind} layer via {path}: {r}");
+                assert_eq!(layer_count(&app), before + 1, "{id} on {kind} via {path}: exactly one new layer");
+                assert!(screen_on_top(&app), "{id} on {kind} via {path}: a Screen layer");
+            }
+        }
+    }
+}
+
+/// B4: a command refused behind a modal names the dialog, its kind and the answers, so an agent
+/// can answer it without `ui.inspect`.
+#[test]
+fn a_command_blocked_by_a_modal_names_the_dialog_and_its_choices() {
+    let mut app = MagicpicApp::new(magicpic_engine::Session::new(), crate::Services::default());
+    let ctx = egui::Context::default();
+    app.run("file.new", json!({"width": 8, "height": 8})).unwrap();
+    app.run("layer.new.layer", json!({})).unwrap();
+    crate::menus::invoke(&mut app, &ctx, "file.close", json!({})).unwrap();
+    let r = call(&mut app, &ctx, "engine.execute", json!({"command": "layer.new.layer"}));
+    assert_eq!(r["ok"], false, "{r}");
+    assert_eq!(r["dialog"]["id"], "discard", "{r}");
+    assert_eq!(r["dialog"]["kind"], "unsavedChanges", "{r}");
+    assert_eq!(r["dialog"]["choices"], json!(["save", "dontSave", "cancel"]), "{r}");
+    let e = r["error"].as_str().unwrap();
+    assert!(e.is_ascii() && e.contains("\"discard\"") && e.contains("dontSave") && e.contains("ui.dialog.confirm"), "{e}");
+    // A dialog without listed answers is confirmed or cancelled.
+    assert_eq!(call(&mut app, &ctx, "ui.dialog.cancel", json!({"dialog": "discard"}))["ok"], true);
+    let opened = call(&mut app, &ctx, "ui.menu.invoke", json!({"id": "image.imageSize"}));
+    let r = call(&mut app, &ctx, "engine.execute", json!({"command": "layer.new.layer"}));
+    assert_eq!(r["dialog"]["id"], opened["result"]["dialog"], "{r}");
+    assert_eq!(r["dialog"]["choices"], json!(["confirm", "cancel"]), "{r}");
+    // `engine.execute` of File > Close closes without the prompt: no modal is left open.
+    assert_eq!(call(&mut app, &ctx, "ui.dialog.cancel", json!({"dialog": opened["result"]["dialog"]}))["ok"], true);
+    let r = call(&mut app, &ctx, "engine.execute", json!({"command": "file.close", "params": {"save": "discard"}}));
+    assert_eq!(r["ok"], true, "{r}");
+    assert!(app.session.documents().is_empty() && app.discard.is_none());
+}

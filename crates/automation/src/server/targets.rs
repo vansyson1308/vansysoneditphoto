@@ -121,8 +121,15 @@ mod tests {
     fn references_parse_as_a_number_or_an_object() {
         assert_eq!(serde_json::from_value::<DocRef>(json!(2)).unwrap(), DocRef::Index(2));
         assert_eq!(serde_json::from_value::<DocRef>(json!({"id": 4})).unwrap(), DocRef::Selector(DocSelector { index: None, id: Some(4) }));
-        for bad in [json!(-1), json!("2"), json!({"name": "x"}), json!(null)] {
-            assert!(serde_json::from_value::<DocRef>(bad.clone()).is_err(), "{bad}");
+        // B3: a numeric string (some clients send numbers that way) and a whole float.
+        assert_eq!(serde_json::from_value::<DocRef>(json!("2")).unwrap(), DocRef::Index(2));
+        assert_eq!(serde_json::from_value::<DocRef>(json!(" 3 ")).unwrap(), DocRef::Index(3));
+        assert_eq!(serde_json::from_value::<DocRef>(json!(1.0)).unwrap(), DocRef::Index(1));
+        assert_eq!(serde_json::from_value::<DocRef>(json!({"index": "1"})).unwrap(), DocRef::Selector(DocSelector { index: Some(1), id: None }));
+        assert_eq!(serde_json::from_value::<DocRef>(json!({"id": "4"})).unwrap(), DocRef::Selector(DocSelector { index: None, id: Some(4) }));
+        for bad in [json!(-1), json!("two"), json!(1.5), json!({"name": "x"}), json!(null), json!([1]), json!({"index": -1})] {
+            let e = serde_json::from_value::<DocRef>(bad.clone()).unwrap_err().to_string();
+            assert!(e.contains("{\"index\": n} or {\"id\": n}"), "{bad}: {e}");
         }
     }
 

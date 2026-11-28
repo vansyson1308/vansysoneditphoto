@@ -231,7 +231,8 @@ const PASTE_IDS: &[&str] = &["edit.paste", "edit.pasteSpecial.pasteInPlace", "ed
 pub(crate) fn routed(id: &str) -> bool {
     // An allow-list, not a `paint.` prefix: Symmetry and the Mixer Brush's ⌥-click load
     // (`paint.mixerLoad`) don't edit pixels, so they never follow or refuse a channel target.
-    id.starts_with("filter.")
+    // Starfield, Starburst and Bokeh draw on a layer of their own, never on a mask or channel.
+    (id.starts_with("filter.") && !crate::render_cmds::draws_own_layer(id))
         || id == "edit.stroke"
         || id == "plugin.run"
         || matches!(id, "paint.magicEraser" | "paint.backgroundEraser" | "paint.colorReplacement" | "shape.paint" | "path.fill" | "path.stroke" | "edit.clear" | "edit.cut")

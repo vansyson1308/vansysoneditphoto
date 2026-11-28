@@ -166,6 +166,32 @@ fn selective_color_layer_and_destructive() {
     assert_eq!(get(&s), (true, [[0.0; 4]; 9]));
 }
 
+/// B11: `document.inspect` (doc_inspect) names the look a Color Lookup layer applies: a built-in
+/// by its id, a loaded table by its file name, "none" when it has none.
+#[test]
+fn inspect_names_the_color_lookup_table() {
+    let mut s = session(8, "rgb");
+    let params_of = |s: &mut Session, id: u64| {
+        let v = s.execute("document.inspect", json!({})).unwrap();
+        fn find(layers: &Value, id: u64) -> Option<Value> {
+            layers.as_array()?.iter().find_map(|l| if l["id"] == id { Some(l.clone()) } else { find(&l["children"], id) })
+        }
+        find(&v["layers"], id).unwrap_or_else(|| panic!("layer {id} in {v}"))["adjustment"]["params"].clone()
+    };
+    let id = s.execute("layer.newAdjustmentLayer.colorLookup", json!({"lut": "dreamy"})).unwrap()["layer"].as_u64().unwrap();
+    let p = params_of(&mut s, id);
+    assert_eq!(p["lut"], "dreamy", "{p}");
+    // Reading the params back applies the same look.
+    let a = adjustment_of(&s, magicpic_doc::LayerId(id));
+    assert_eq!(crate::adjust_params::from_params("colorLookup", &p, None, magicpic_doc::ColorMode::Rgb).unwrap(), a);
+    let cube = "LUT_3D_SIZE 2\n0 0 0\n1 0 0\n0 1 0\n1 1 0\n0 0 1\n1 0 1\n0 1 1\n1 1 1\n";
+    let id = s.execute("layer.newAdjustmentLayer.colorLookup", json!({"data": cube, "fileName": "grade.cube"})).unwrap()["layer"].as_u64().unwrap();
+    let p = params_of(&mut s, id);
+    assert_eq!((p.get("lut"), p["fileName"].as_str()), (None, Some("grade.cube")), "{p}");
+    let id = s.execute("layer.newAdjustmentLayer.colorLookup", json!({})).unwrap()["layer"].as_u64().unwrap();
+    assert_eq!(params_of(&mut s, id)["lut"], "none");
+}
+
 #[test]
 fn color_lookup_builtin_data_and_errors() {
     let mut s = session(8, "rgb");

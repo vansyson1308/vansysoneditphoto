@@ -508,6 +508,11 @@ pub const BUILTIN: [(&str, &str); 9] = [
     ("dreamy", "Dreamy Fantasy"),
 ];
 
+/// The id of the built-in look titled `title` (its [`LutFile::title`]), or None.
+pub fn builtin_id(title: &str) -> Option<&'static str> {
+    BUILTIN.iter().find(|b| b.1 == title).map(|b| b.0)
+}
+
 /// A built-in look by id (33³), or None.
 pub fn builtin(id: &str) -> Option<LutFile> {
     let label = BUILTIN.iter().find(|b| b.0 == id)?.1;

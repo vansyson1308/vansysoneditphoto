@@ -349,8 +349,22 @@ pub fn to_params(adj: &Adjustment) -> Value {
             }
             v
         }
-        Adjustment::ColorLookup { tetrahedral, dither, .. } => {
-            json!({"interpolation": if *tetrahedral { "tetrahedral" } else { "trilinear" }, "dither": dither})
+        Adjustment::ColorLookup { name, lut, tetrahedral, dither, source, .. } => {
+            let mut v = json!({"interpolation": if *tetrahedral { "tetrahedral" } else { "trilinear" }, "dither": dither});
+            // Which table is applied (B11), so an agent can check it: a built-in look by its id
+            // (reading it back loads the same look), a file or pasted table by its name. A
+            // lookup Photoshop stored as a profile (no table, but a name) names nothing.
+            match (lut, source) {
+                (None, _) if name.is_empty() => v["lut"] = json!("none"),
+                (Some(_), None) => match magicpic_cms::lutfile::builtin_id(name) {
+                    Some(id) => v["lut"] = json!(id),
+                    None if !name.is_empty() => v["lutName"] = json!(name),
+                    None => {}
+                },
+                (Some(_), Some(_)) => v["fileName"] = json!(name),
+                (None, _) => v["lutName"] = json!(name),
+            }
+            v
         }
     }
 }

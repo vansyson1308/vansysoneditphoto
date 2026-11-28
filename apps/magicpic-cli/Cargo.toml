@@ -47,6 +47,14 @@ serde = { workspace = true }
 chrono = { workspace = true }
 # Edits Codex's config.toml keeping its comments and layout (MIT OR Apache-2.0).
 toml_edit = "0.25"
+# The process list for `mcp register --restart` and `doctor` (MIT); the version the workspace
+# already uses in magicpic-raster.
+sysinfo = { version = "=0.40.1", default-features = false, features = ["system"] }
+
+# The toast `mcp register --restart` shows when it finishes or gives up (MIT OR Apache-2.0);
+# the version the workspace already pins in magicpic-tablet.
+[target.'cfg(target_os = "windows")'.dependencies]
+windows = { version = "=0.62.2", features = ["Data_Xml_Dom", "UI_Notifications"] }
 
 [dev-dependencies]
 tempfile = "3"
