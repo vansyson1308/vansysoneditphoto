@@ -91,7 +91,7 @@ before putting the new one in (deleted on a later run). Expected: one JSON objec
   "tokenFile": "C:\\Users\\Ann\\.magicpic\\control.token",
   "legacy": [],
   "install": {"notes": ["downloading …", "checksum ok (…)", "installed …"], "languageMode": "ConstrainedLanguage"},
-  "version": "0.23.0"
+  "version": "0.24.0"
 }
 ```
 
@@ -202,7 +202,7 @@ Expected (shortened):
 ```json
 {
   "ok": true,
-  "cli": {"version": "0.23.0", "path": "…"},
+  "cli": {"version": "0.24.0", "path": "…"},
   "app": {"exists": true, "launcherExists": true, "path": "…"},
   "control": {"port": 7878, "listening": true, "tokenFileExists": true, "authenticated": true, "documents": 0},
   "roots": [{"path": "…/Pictures/MagicPic", "exists": true, "writable": true, "read": true, "write": true}],
