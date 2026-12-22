@@ -9,19 +9,19 @@ use rmcp::{ClientHandler, RoleClient, ServiceExt};
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
-const CONTROL_TOKEN: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+pub(crate) const CONTROL_TOKEN: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 
 #[derive(Clone, Default)]
-struct Client;
+pub(crate) struct Client;
 impl ClientHandler for Client {
     fn get_info(&self) -> ClientConfig {
         ClientConfig::default()
     }
 }
 
-type Mcp = RunningService<RoleClient, Client>;
+pub(crate) type Mcp = RunningService<RoleClient, Client>;
 
-async fn connect(server: MagicpicMcp) -> Mcp {
+pub(crate) async fn connect(server: MagicpicMcp) -> Mcp {
     let (s, c) = tokio::io::duplex(1 << 20);
     tokio::spawn(async move {
         if let Ok(running) = server.serve(s).await {
@@ -31,7 +31,7 @@ async fn connect(server: MagicpicMcp) -> Mcp {
     Client.serve(c).await.expect("client init")
 }
 
-async fn call(client: &Mcp, name: &str, args: Value) -> CallToolResult {
+pub(crate) async fn call(client: &Mcp, name: &str, args: Value) -> CallToolResult {
     let mut p = CallToolRequestParams::new(name.to_owned());
     if let Value::Object(m) = args {
         p = p.with_arguments(m);
@@ -44,19 +44,19 @@ fn text(r: &CallToolResult) -> String {
 }
 
 /// The tool's result: its first text block (`command_run` adds a second naming the document).
-fn json_of(r: &CallToolResult) -> Value {
+pub(crate) fn json_of(r: &CallToolResult) -> Value {
     assert_ne!(r.is_error, Some(true), "tool error: {}", text(r));
     let first = r.content.iter().find_map(|c| c.as_text()).map(|t| t.text.clone()).unwrap_or_default();
     serde_json::from_str(&first).unwrap_or_else(|e| panic!("not JSON ({e}): {}", text(r)))
 }
 
-fn error_of(r: &CallToolResult) -> String {
+pub(crate) fn error_of(r: &CallToolResult) -> String {
     assert_eq!(r.is_error, Some(true), "expected an error, got: {}", text(r));
     text(r)
 }
 
 /// The image of a tool result: its decoded pixels, MIME type and the JSON note beside it.
-fn image_of(r: &CallToolResult) -> (magicpic_codecs::Image, String, Value) {
+pub(crate) fn image_of(r: &CallToolResult) -> (magicpic_codecs::Image, String, Value) {
     assert_ne!(r.is_error, Some(true), "tool error: {}", text(r));
     let img = r.content.iter().find_map(|c| c.as_image()).expect("image content");
     let bytes = base64::engine::general_purpose::STANDARD.decode(&img.data).unwrap();
@@ -64,16 +64,16 @@ fn image_of(r: &CallToolResult) -> (magicpic_codecs::Image, String, Value) {
     (magicpic_codecs::decode(&bytes).unwrap(), img.mime_type.clone(), note)
 }
 
-struct Workspace(std::path::PathBuf);
+pub(crate) struct Workspace(pub(crate) std::path::PathBuf);
 
 impl Workspace {
-    fn new(name: &str) -> Self {
+    pub(crate) fn new(name: &str) -> Self {
         let d = std::env::temp_dir().join(format!("pc-seeing-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         Workspace(d)
     }
-    fn server(&self) -> MagicpicMcp {
+    pub(crate) fn server(&self) -> MagicpicMcp {
         MagicpicMcp::headless_with_workspace(AuthorizedWorkspace::new(Some(&self.0), Some(&self.0)).expect("test workspace"))
     }
     /// A 120×80 photo-like PNG: a sky gradient over dark ground with a bright warm square.
@@ -515,7 +515,7 @@ async fn new_folders_are_never_made_outside_the_write_root() {
 
 /// An app stand-in for bridge mode: the real handshake, then every control request answered by
 /// a real headless engine, the way the desktop app answers with its own session.
-async fn engine_app(mut backend: Headless) -> (String, tokio::task::JoinHandle<(Headless, Vec<String>)>) {
+pub(crate) async fn engine_app(mut backend: Headless) -> (String, tokio::task::JoinHandle<(Headless, Vec<String>)>) {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap().to_string();
     let app = tokio::spawn(async move {

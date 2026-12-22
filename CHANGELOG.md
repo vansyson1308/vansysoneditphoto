@@ -7,6 +7,23 @@ Notable changes to MagicPic. Releases are cut as described in [`docs/releasing.m
 Faster installs and easier driving by AI agents, from an agent's report of setting MagicPic up
 on a Windows 10 laptop and editing four photos with it.
 
+### Photographs from one sentence
+
+- `photo.*`: 18 commands with which a connected agent develops a photograph as a careful
+  photographer would. A brief in the person's words (`photo.begin`), what was seen and what must be
+  protected (`photo.annotate`), measurements (`photo.measure`), readings side by side
+  (`photo.explore`, `photo.frames`), named operations rehearsed on a copy (`photo.plan`), real
+  layers in one undo step (`photo.apply`), measured reasons to look again (`photo.review`), changes
+  to only the named operation (`photo.revise`), and a check of the exported file (`photo.check`).
+  The record stays in the `.pcraft`. No scores, no ranking, no model, no network.
+- Masks as expressions of places, tones, colours and recorded elements (`photo.mask`).
+- MCP: `photos_sheet` and `photos_select` for choosing among many files; `metadata` on `doc_save`
+  and `doc_export` to leave out the place or all camera data; prompts and resources for the
+  workflow; the server instructions name it.
+- `docs/photographic-intelligence.md`, a user guide in Vietnamese
+  (`docs/vi/chinh-anh-bang-loi-noi.md`) and a method for evaluating results with people
+  (`docs/photographic-intelligence-evaluation.md`).
+
 ### Installing
 
 - Prebuilt archives: the `agent-binaries` workflow builds `magicpic` and `magicpic-cli` for

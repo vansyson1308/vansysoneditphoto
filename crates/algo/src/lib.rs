@@ -61,6 +61,7 @@ pub mod paint;
 pub mod panorama;
 mod par;
 pub mod perspective;
+pub mod photo;
 mod photo_util;
 mod pixelate;
 pub mod poisson;

@@ -366,7 +366,8 @@ fn keeps_floating(id: &str) -> bool {
             | "seeing.experiments"
             | "seeing.recipe"
             | "document.transaction"
-    ) || ["view.", "window.", "help.", "prefs."].iter().any(|p| id.starts_with(p))
+    ) || crate::photo::is_query(id)
+        || ["view.", "window.", "help.", "prefs."].iter().any(|p| id.starts_with(p))
 }
 
 /// Before any command (`Session::dispatch`): Undo puts a floating piece back (and is used up:

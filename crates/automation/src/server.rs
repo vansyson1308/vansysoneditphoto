@@ -6,6 +6,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use base64::Engine as _;
+use magicpic_engine::photo::private::Remove;
 use rmcp::handler::server::router::tool::ToolRouter;
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::{CallToolResult, ContentBlock as Content};
@@ -263,6 +264,12 @@ pub struct SaveParams {
     /// Preferences › File Handling decides).
     #[serde(default, rename = "maximizeCompatibility")]
     pub maximize_compatibility: Option<bool>,
+    /// What the file says about the photograph: "all" (default) keeps the camera data, "noLocation"
+    /// leaves out where it was taken, "none" leaves out camera data, captions, XMP and the
+    /// photographic record. The open document keeps everything; needs `path`. Headless mode; in
+    /// bridge mode run photo.cleanMetadata, save, and undo it.
+    #[serde(default)]
+    pub metadata: Option<String>,
     #[serde(default)]
     pub index: Option<usize>,
     /// The document to save, by index or `{"id": n}` (default: the active one). In bridge mode
@@ -1252,6 +1259,20 @@ impl MagicpicMcp {
         }
     }
 
+    #[tool(description = "Headless mode: one numbered contact sheet of photographs in a folder, without opening them: an image the \
+        model sees, and for each picture its `path`, a stable `id`, size, time taken and measured facts, which ones are bursts or \
+        near-duplicates (`belongTogether`) and what is worth a closer look. Pages with `offset`. It never ranks or rejects.")]
+    async fn photos_sheet(&self, Parameters(p): Parameters<photo::SheetParams>) -> Result<CallToolResult, McpError> {
+        Ok(self.sheet(p).await)
+    }
+
+    #[tool(description = "Headless mode: write which photographs were chosen, and why, as a new JSON file below the write root: \
+        {file, note?, pictures: [{path, choice: pick|maybe|no, favorite?, reason}]}. No photograph is moved, changed or deleted, \
+        and an existing file is never written over. `photos_sheet {selection: file}` shows the choice again.")]
+    async fn photos_select(&self, Parameters(p): Parameters<photo::SelectionParams>) -> Result<CallToolResult, McpError> {
+        Ok(self.select(p).await)
+    }
+
     #[tool(description = "Make a document active, by `index` or `id` (from session_list or doc_open). In bridge mode its tab \
         comes to the front, as Window › <document> does. Returns the compact session.")]
     async fn doc_select(&self, Parameters(p): Parameters<SelectParams>) -> Result<CallToolResult, McpError> {
@@ -1319,6 +1340,9 @@ impl MagicpicMcp {
             return to_result(Err(e));
         }
         let mut waiter = Waiter::new(Some(context));
+        if p.id.starts_with("photo.") {
+            return self.run_photo(p, &mut waiter).await;
+        }
         let (id, params, guarded) = Self::guarded(p.id, p.params.unwrap_or_else(|| json!({})), p.expect_revision, p.expect_document);
         let result = self.step(id, params, p.wait.unwrap_or(true), &mut waiter, (0, 1)).await;
         let result = to_result(if guarded { result.map(unwrap_guarded) } else { result });
@@ -1562,6 +1586,20 @@ impl MagicpicMcp {
         ("document.transaction".into(), transaction, true)
     }
 
+    /// A `photo.*` command: a picture in its result is image content, and the revision guard is
+    /// its own.
+    async fn run_photo(&self, p: RunParams, waiter: &mut Waiter) -> Result<CallToolResult, McpError> {
+        let mut params = p.params.unwrap_or_else(|| json!({}));
+        if let Err(e) = Self::photo_guard(&p.id, &mut params, p.expect_revision, p.expect_document) {
+            return to_result(Err(e));
+        }
+        let result = match self.step(p.id, params, p.wait.unwrap_or(true), waiter, (0, 1)).await {
+            Ok(v) => photo::with_picture(v).unwrap_or_else(|v| ok_json(&v)),
+            Err(e) => return to_result(Err(e)),
+        };
+        Ok(self.with_document(result).await)
+    }
+
     async fn run_command(&self, id: String, params: Value, wait: bool) -> Result<CallToolResult, McpError> {
         to_result(self.step(id, params, wait, &mut Waiter::new(None), (0, 1)).await)
     }
@@ -1756,7 +1794,16 @@ impl MagicpicMcp {
             Some((_, Some(c))) => Some(c),
             Some((c, None)) => return Ok(fail(format!("`ddsCompression` must be none, bc1, bc2 or bc3, got {c:?}"))),
         };
+        let remove = match p.metadata.as_deref() {
+            None | Some("all") => None,
+            Some("noLocation") => Some(Remove::Location),
+            Some("none") => Some(Remove::All),
+            Some(m) => return Ok(fail(format!("`metadata` must be all, noLocation or none, got {m:?}"))),
+        };
         if let Some(b) = self.bridge_client() {
+            if remove.is_some() {
+                return Ok(fail("bridge mode saves the document as it is: run photo.cleanMetadata, save the copy, then edit.undo"));
+            }
             // The bridge forwards to the running app's `app.save`. It takes an optional path
             // (without one it writes back to the document's own layered file, as headless does)
             // and this save's answers: quality (`exportQuality`, 1–100), the Targa bits, the DDS
@@ -1854,7 +1901,7 @@ impl MagicpicMcp {
                     opts.encode.webp_lossless = false;
                 }
                 let path = p.path.map(PathBuf::from);
-                let res = h.save(index, path.as_deref(), p.format.as_deref(), &opts);
+                let res = h.save_without(index, path.as_deref(), p.format.as_deref(), &opts, remove);
                 for d in h.drain_diagnostics() {
                     // Ignore a failed stderr write: the completed save must still be returned.
                     let _ = writeln!(std::io::stderr(), "warning: {d}");
@@ -1872,6 +1919,7 @@ impl MagicpicMcp {
 #[cfg(test)]
 mod agent_tests;
 mod conventions;
+mod photo;
 mod progress;
 mod recipes;
 mod targets;

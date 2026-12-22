@@ -61,6 +61,8 @@ pub(crate) fn stays_on_document(id: &str) -> bool {
         "session.",
         "jobs.",
         "command.",
+        // Whole edits of their own, with their own guard and their own undo step.
+        "photo.",
         "plugin.",
         "prefs.",
         "updates.",

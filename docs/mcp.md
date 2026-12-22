@@ -209,6 +209,22 @@ protocol messages. For `serve`, explicit credential flags require `--port` (or
   the listed one. It is how a client finds the picture a person just saved into the folder.
   On Windows `absolutePath` is the ordinary `C:\…` spelling; `extendedPath` adds the `\\?\…`
   form only when it differs.
+- `photos_sheet` (headless, read-only): up to 24 pictures of a folder (`dir`), a list (`paths`) or an earlier `selection`
+  on one numbered image, without opening them. The note gives each a stable `id` (from the
+  file's bytes), its size and measurements, and `belongTogether` groups bursts and near
+  duplicates. `offset` (the last reply's `nextOffset`) pages.
+- `photos_select` (headless): writes a choice (`pick`, `maybe`, `no`, `favorite`) with a reason per
+  picture to a new JSON file. It never overwrites, moves, rates or deletes a photograph.
+- `doc_save` / `doc_export` take `metadata`: `all` (default), `noLocation` or `none`, for a copy
+  that does not say where it was taken. Headless; in bridge mode run `photo.cleanMetadata`, save,
+  and undo it.
+- The `photo.*` commands (through `command_run`) are the workflow for improving a photograph.
+  Those that make a picture (`photo.view`, `photo.explore`, `photo.frames`, `photo.series`) return
+  it as image content with a JSON note. `expect_revision` and `expect_document` apply to
+  `photo.apply` and `photo.revise`. They can't run inside a transaction: `photo.apply` is one
+  already. See [Working on a photograph](photographic-intelligence.md).
+- Prompts: `develop_photo`, `choose_photos`, `review_photo`. Resources: this session's, and
+  `magicpic://photo/{workflow,principles,decisions,masks,genres,phrases}`.
 - `doc_save` / `doc_export` in bridge mode forward this save's options to the app's `app.save`:
   `quality` (1–100, JPEG and lossy WebP), the TIFF, Targa, DDS, Maximize Compatibility and
   `pcraftFullComposite` answers, and `document`. They apply to that save only; preferences are

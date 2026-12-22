@@ -164,5 +164,7 @@ of an open Free Transform or Crop box. Finish or cancel such a box before a tran
 - No subject, face or sky detection is used by these commands, and no picture is sent
   anywhere. Deciding *what* to try is left to the person or to the agent they are talking to.
 - No "quality" metric, no ranking of variants, no automatic choice between them.
+- No plan, brief or review: those are the `photo.*` commands of
+  [Working on a photograph](photographic-intelligence.md), which use these views.
 - No canvas view mode yet: in the app a view opens as a study document. A live toggle on the
   canvas is tracked as follow-up work.

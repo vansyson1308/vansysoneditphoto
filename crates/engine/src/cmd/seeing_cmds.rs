@@ -208,7 +208,7 @@ fn seed_param(cmd: &str, p: &Value) -> Result<Option<u64>> {
     }
 }
 
-fn unit_param(cmd: &str, p: &Value, key: &str, default: f32, lo: f32, hi: f32) -> Result<f32> {
+pub(crate) fn unit_param(cmd: &str, p: &Value, key: &str, default: f32, lo: f32, hi: f32) -> Result<f32> {
     match p.get(key) {
         None | Some(Value::Null) => Ok(default),
         Some(v) => {
@@ -218,7 +218,7 @@ fn unit_param(cmd: &str, p: &Value, key: &str, default: f32, lo: f32, hi: f32) -
     }
 }
 
-fn count_param(cmd: &str, p: &Value, key: &str, default: u32, lo: u32, hi: u32) -> Result<u32> {
+pub(crate) fn count_param(cmd: &str, p: &Value, key: &str, default: u32, lo: u32, hi: u32) -> Result<u32> {
     match p.get(key) {
         None | Some(Value::Null) => Ok(default),
         Some(v) => {
@@ -246,7 +246,7 @@ fn view_param(cmd: &str, p: &Value) -> Result<Option<View>> {
 }
 
 /// A frame given as `{x,y,width,height}` in document pixels, checked to lie inside the canvas.
-fn frame_of(cmd: &str, key: &str, v: &Value, doc: &Document) -> Result<Frame> {
+pub(crate) fn frame_of(cmd: &str, key: &str, v: &Value, doc: &Document) -> Result<Frame> {
     let field = |k: &str| -> Result<u32> {
         let n = v
             .get(k)
@@ -262,7 +262,7 @@ fn frame_of(cmd: &str, key: &str, v: &Value, doc: &Document) -> Result<Frame> {
     if inside { Ok(f) } else { Err(bad(cmd, format!("`{key}` must lie inside the {} x {} canvas and be at least 1 x 1", doc.size.width, doc.size.height))) }
 }
 
-fn frame_rect(f: Frame) -> Option<Rect> {
+pub(crate) fn frame_rect(f: Frame) -> Option<Rect> {
     let x0 = i32::try_from(f.x).ok()?;
     let y0 = i32::try_from(f.y).ok()?;
     let x1 = x0.checked_add(i32::try_from(f.width).ok()?)?;
@@ -276,7 +276,7 @@ fn frame_rect(f: Frame) -> Option<Rect> {
 /// `linear` says the composite holds linear light (a linear profile, as an opened EXR has): its
 /// numbers are then given the sRGB curve first, as the canvas does, so the picture and its
 /// tones look as they do on screen instead of far too dark.
-fn render_view(
+pub(crate) fn render_view(
     cmd: &str,
     doc: &Document,
     linear: bool,
@@ -318,11 +318,11 @@ fn render_view(
 /// Whether the canvas shows `doc`'s composite through the sRGB curve because it is linear light
 /// (see [`render_view`]): a view shows what the canvas shows. A document whose display transform
 /// cannot be built is shown as its numbers are.
-fn is_linear(s: &Session, doc: &Document) -> bool {
+pub(crate) fn is_linear(s: &Session, doc: &Document) -> bool {
     s.color.canvas_display(doc).is_ok_and(|d| d.encode_srgb)
 }
 
-fn max_side_param(cmd: &str, p: &Value, default: u32) -> Result<u32> {
+pub(crate) fn max_side_param(cmd: &str, p: &Value, default: u32) -> Result<u32> {
     count_param(cmd, p, "maxSide", default, MIN_SIDE, MAX_SIDE)
 }
 
@@ -351,6 +351,30 @@ pub(crate) fn isolate(doc: &Document, path: &[usize], solo: bool) -> Document {
     let mut out = doc.clone();
     rec(&mut out.layers, path, solo);
     out
+}
+
+/// `px` as a PNG, or as a JPEG of the given quality: its MIME type and bytes. JPEG has no
+/// transparency, so there the picture is shown on white paper.
+pub(crate) fn encode_view(w: u32, h: u32, px: &[[f32; 4]], jpeg: Option<u8>) -> Result<(&'static str, Vec<u8>)> {
+    let to_u8 = |v: f32| (v.clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
+    let (layout, mime, format, options) = if let Some(quality) = jpeg {
+        let options = magicpic_codecs::EncodeOptions { jpeg_quality: quality, ..Default::default() };
+        (magicpic_codecs::ChannelLayout::Rgb, "image/jpeg", magicpic_codecs::Format::Jpeg, options)
+    } else {
+        (magicpic_codecs::ChannelLayout::Rgba, "image/png", magicpic_codecs::Format::Png, Default::default())
+    };
+    let mut bytes = Vec::with_capacity(px.len().saturating_mul(4));
+    for q in px {
+        if jpeg.is_some() {
+            let a = q[3].clamp(0.0, 1.0);
+            bytes.extend([0, 1, 2].map(|c| to_u8(q[c] * a + (1.0 - a))));
+        } else {
+            bytes.extend(q.map(to_u8));
+        }
+    }
+    let image = magicpic_codecs::Image::from_u8(w, h, layout, bytes).map_err(|e| EngineError::Other(e.to_string()))?;
+    let encoded = magicpic_codecs::encode(&image, format, &options).map_err(|e| EngineError::Other(e.to_string()))?;
+    Ok((mime, encoded))
 }
 
 /// `seeing.view`: an image of a document through a view. A query: the document is not touched.
@@ -399,25 +423,7 @@ fn view(s: &mut Session, p: &Value) -> Result<Value> {
         Some(v) => Some(frame_of(CMD, "region", v, doc)?),
     };
     let (w, h, px) = render_view(CMD, doc, is_linear(s, doc), region, max_side, view, params)?;
-    let to_u8 = |v: f32| (v.clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
-    let (layout, mime, format, options) = if jpeg {
-        let options = magicpic_codecs::EncodeOptions { jpeg_quality: quality, ..Default::default() };
-        (magicpic_codecs::ChannelLayout::Rgb, "image/jpeg", magicpic_codecs::Format::Jpeg, options)
-    } else {
-        (magicpic_codecs::ChannelLayout::Rgba, "image/png", magicpic_codecs::Format::Png, Default::default())
-    };
-    let mut bytes = Vec::with_capacity(px.len().saturating_mul(4));
-    for q in &px {
-        if jpeg {
-            // JPEG has no transparency: the picture is shown on white paper.
-            let a = q[3].clamp(0.0, 1.0);
-            bytes.extend([0, 1, 2].map(|c| to_u8(q[c] * a + (1.0 - a))));
-        } else {
-            bytes.extend(q.map(to_u8));
-        }
-    }
-    let image = magicpic_codecs::Image::from_u8(w, h, layout, bytes).map_err(|e| EngineError::Other(e.to_string()))?;
-    let encoded = magicpic_codecs::encode(&image, format, &options).map_err(|e| EngineError::Other(e.to_string()))?;
+    let (mime, encoded) = encode_view(w, h, &px, jpeg.then_some(quality))?;
     Ok(json!({
         "mime": mime,
         "base64": base64::engine::general_purpose::STANDARD.encode(&encoded),
