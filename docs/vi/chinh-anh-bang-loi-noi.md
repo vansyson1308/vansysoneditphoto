@@ -87,7 +87,9 @@ Hai kiểu khác nhau ở chỗ mỗi màu thành sáng hay tối, không phải
 > Xuất cho mình tấm này để đăng, bỏ vị trí chụp đi.
 
 Máy ảnh và điện thoại hay ghi tọa độ vào ảnh. Agent xuất bản sao không có vị trí (hoặc không có
-thông tin máy ảnh nào), rồi mở lại để kiểm tra.
+thông tin máy ảnh nào), rồi mở lại để kiểm tra. Bản sao luôn mang tên mới, không bao giờ ghi đè ảnh
+của bạn. Biển tên đường trong hình, hay địa chỉ bạn tự gõ trong lời chú thích, thì vẫn còn đó: hãy
+tự nhìn lại trước khi gửi.
 
 ## 6. Khi agent không nhìn được ảnh
 

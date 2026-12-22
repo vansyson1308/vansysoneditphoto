@@ -216,12 +216,15 @@ protocol messages. For `serve`, explicit credential flags require `--port` (or
 - `photos_select` (headless): writes a choice (`pick`, `maybe`, `no`, `favorite`) with a reason per
   picture to a new JSON file. It never overwrites, moves, rates or deletes a photograph.
 - `doc_save` / `doc_export` take `metadata`: `all` (default), `noLocation` or `none`, for a copy
-  that does not say where it was taken. Headless; in bridge mode run `photo.cleanMetadata`, save,
-  and undo it.
+  that does not say where it was taken. Such a copy needs a new name: it never replaces a file.
+  A layered copy is refused while placed originals (smart objects) in it keep camera data of their
+  own. Headless; in bridge mode run `photo.cleanMetadata` in a duplicate (`image.duplicate`), save
+  that under a new name and close it.
 - The `photo.*` commands (through `command_run`) are the workflow for improving a photograph.
   Those that make a picture (`photo.view`, `photo.explore`, `photo.frames`, `photo.series`) return
   it as image content with a JSON note. `expect_revision` and `expect_document` apply to
-  `photo.apply` and `photo.revise`. They can't run inside a transaction: `photo.apply` is one
+  `photo.apply`, `photo.revise` and `photo.cleanMetadata`. In bridge mode only pictures from the
+  `photo.*` commands count as having looked, not `render_preview`. They can't run inside a transaction: `photo.apply` is one
   already. See [Working on a photograph](photographic-intelligence.md).
 - Prompts: `develop_photo`, `choose_photos`, `review_photo`. Resources: this session's, and
   `magicpic://photo/{workflow,principles,decisions,masks,genres,phrases}`.

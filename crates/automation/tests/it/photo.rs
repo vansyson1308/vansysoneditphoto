@@ -305,6 +305,21 @@ async fn a_folder_is_looked_through_and_the_choice_is_written_down() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn pictures_of_one_name_in_two_folders_are_two_pictures() {
+    let (a, b) = (Workspace::new("photo-root-a"), Workspace::new("photo-root-b"));
+    write_picture(&a, "1.jpg", portrait, None);
+    write_picture(&b, "1.jpg", |x, y| [(x / 2) as u8, (y / 2) as u8, 90], None);
+    write_picture(&b, "2.jpg", portrait, None);
+    let ws = magicpic_automation::AuthorizedWorkspace::with_read_roots([a.0.as_path(), b.0.as_path()], None).unwrap();
+    let client = connect(MagicpicMcp::headless_with_workspace(ws)).await;
+    let v = json_of(&call(&client, "photos_sheet", json!({})).await);
+    let ids: std::collections::HashSet<&str> = v["pictures"].as_array().unwrap().iter().map(|p| p["id"].as_str().unwrap()).collect();
+    // The two called 1.jpg differ; 2.jpg is the same picture as the first of them.
+    assert_eq!((v["total"].as_u64(), v["unread"].as_array().unwrap().len(), ids.len()), (Some(3), 0, 2), "{v}");
+    client.cancel().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_copy_can_leave_the_house_without_saying_where_it_was_taken() {
     let ws = Workspace::new("photo-private");
     write_picture(&ws, "a.jpg", portrait, Some(exif(1)));
@@ -322,5 +337,23 @@ async fn a_copy_can_leave_the_house_without_saying_where_it_was_taken() {
         json_of(&call(&client, "doc_select", json!({"index": 0})).await);
     }
     assert!(error_of(&call(&client, "doc_export", json!({"path": "x.jpg", "metadata": "some"})).await).contains("noLocation"));
+    // What is left out can't be put back, so it never takes the place of a file.
+    let before = std::fs::read(ws.0.join("all.jpg")).unwrap();
+    for path in ["all.jpg", "a.jpg"] {
+        for tool in ["doc_export", "doc_save"] {
+            let e = error_of(&call(&client, tool, json!({"path": path, "metadata": "none"})).await);
+            assert!(e.contains("already"), "{e}");
+        }
+    }
+    assert_eq!(std::fs::read(ws.0.join("all.jpg")).unwrap(), before);
+    // A placed original keeps its own EXIF inside a layered file; a flat copy does not have it.
+    json_of(&call(&client, "doc_place", json!({"path": "a.jpg"})).await);
+    let e = error_of(&call(&client, "doc_save", json!({"path": "layered.psd", "metadata": "noLocation"})).await);
+    assert!(e.contains("placed originals") && !ws.0.join("layered.psd").exists(), "{e}");
+    json_of(&call(&client, "doc_export", json!({"path": "flat.jpg", "metadata": "none"})).await);
+    assert!(magicpic_codecs::decode(&std::fs::read(ws.0.join("flat.jpg")).unwrap()).unwrap().meta.exif.is_none());
+    // A clean-up can be tied to the state that was looked at, like every edit of the workflow.
+    let r = call(&client, "command_run", json!({"id": "photo.cleanMetadata", "params": {"remove": "location"}, "expect_revision": 1})).await;
+    assert!(error_of(&r).contains("Nothing was changed"));
     client.cancel().await.unwrap();
 }

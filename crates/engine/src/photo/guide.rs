@@ -230,7 +230,7 @@ fn delivery() -> Value {
         "screens": "JPEG, quality 85 to 92, sRGB with its profile, long side 2048 for sharing; original pixels for keeping.",
         "print": "TIFF or high-quality JPEG in the profile the printer asks for; make a small proof of dark pictures.",
         "transparency": "PNG; JPEG has none.",
-        "privacy": "Camera data can hold the place where it was taken. Before sharing pictures of homes, children or rare animals, leave it out: doc_export with metadata \"noLocation\" or \"none\" (in the running app: photo.cleanMetadata, save, edit.undo).",
+        "privacy": "Camera data can hold the place where it was taken. Before sharing pictures of homes, children or rare animals, leave it out: doc_export with metadata \"noLocation\" or \"none\" (in the running app: image.duplicate, photo.cleanMetadata in the copy, save it under a new name, close it). Placed originals (smart objects) keep their own data in a layered file, so send a flat copy.",
         "check": "Open the exported file and photo.check {\"master\":index,\"expect\":{…}}: size, profile and picture. A lossy copy is close, never equal.",
         "neverOver": "Never write over the original file.",
     })

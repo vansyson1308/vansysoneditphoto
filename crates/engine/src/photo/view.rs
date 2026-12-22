@@ -155,6 +155,9 @@ pub(crate) fn sheet(cells: &[Picture]) -> Picture {
     out
 }
 
+/// Most bytes of an encoded picture: what the MCP server sends at most.
+const MAX_BYTES: usize = 5 << 20;
+
 fn encode(p: &Value, cmd: &str, pic: &Picture) -> Result<Value> {
     let jpeg = match p.get("format") {
         None | Some(Value::Null) => None,
@@ -163,6 +166,10 @@ fn encode(p: &Value, cmd: &str, pic: &Picture) -> Result<Value> {
         Some(_) => return Err(bad(cmd, "`format` must be \"png\" or \"jpeg\"")),
     };
     let (mime, bytes) = encode_view(pic.0, pic.1, &pic.2, jpeg)?;
+    // Refused here, before it counts as seen: a reply this large never reaches anybody.
+    if bytes.len() > MAX_BYTES {
+        return Err(bad(cmd, "the picture is too large for one reply; pass a smaller `maxSide`, a `region`, or \"format\":\"jpeg\""));
+    }
     Ok(json!({"mime": mime, "width": pic.0, "height": pic.1, "bytes": bytes.len(), "base64": base64::engine::general_purpose::STANDARD.encode(bytes)}))
 }
 
@@ -425,7 +432,14 @@ fn mark(pic: &mut Picture, area: &[Area], shown: Frame, i: usize) -> bool {
             let at = to([b[0], b[1]]);
             let dot = dot_of(pic);
             let (w, h) = (i64::from(pic.0), i64::from(pic.1));
-            label(pic, (at[0] as i64 + 3).clamp(0, (w - 9 * dot).max(0)), (at[1] as i64 + 3).clamp(0, (h - 7 * dot).max(0)), i as u64 + 1, dot, c);
+            label(
+                pic,
+                (at[0] as i64).saturating_add(3).clamp(0, (w - 9 * dot).max(0)),
+                (at[1] as i64).saturating_add(3).clamp(0, (h - 7 * dot).max(0)),
+                i as u64 + 1,
+                dot,
+                c,
+            );
             drawn = true;
         }
     }

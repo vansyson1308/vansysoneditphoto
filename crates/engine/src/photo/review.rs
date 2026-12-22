@@ -7,7 +7,7 @@
 
 use magicpic_algo::photo::{self as measure, Change, Photo, round};
 use magicpic_algo::seeing::Frame;
-use magicpic_doc::Document;
+use magicpic_doc::{Document, LayerId};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -124,7 +124,7 @@ impl Findings<'_> {
     }
 }
 
-// The limits in the functions below are of two kinds. Differences in L*, a*b* and ΔE2000 are
+// The limits in the functions below are of two kinds. Differences in L*, a*b* and ΔE (CIE 1976) are
 // published units: about 1 is just visible side by side. How much is too much, and every limit on
 // a ratio (texture, contrast, chroma, share of the frame), was judged here: fourteen kinds of edit,
 // from a mild lift to a crude one, applied to six photographs and compared by eye. They decide
@@ -606,12 +606,30 @@ const REVIEW: &str = "photo.review";
 fn weigh(cmd: &str, r: &Record, doc: &Document) -> Result<Vec<Value>> {
     let now = look::shot(cmd, doc, None, WEIGH_SIDE)?;
     let mut out = Vec::new();
+    let order: Vec<LayerId> = doc.walk().into_iter().map(|(_, _, l)| l.id).collect();
+    let copies: Vec<LayerId> = r
+        .plans
+        .iter()
+        .flat_map(|p| p.applied.iter().filter(|a| p.operation(&a.operation).is_some_and(|o| o.kind == "filter")))
+        .flat_map(|a| live_layers(doc, std::slice::from_ref(a)))
+        .collect();
     for p in &r.plans {
         for a in p.applied.iter().filter(|a| !a.removed) {
             let ids = live_layers(doc, std::slice::from_ref(a));
             if ids.is_empty() {
                 continue;
             }
+            // A filter is a merged copy that covers what is below it. Weigh this work without the
+            // copies above it, or everything under a filter would seem to do nothing.
+            let over: Vec<LayerId> = order.iter().skip_while(|id| !ids.contains(id)).filter(|id| !ids.contains(id) && copies.contains(id)).copied().collect();
+            let bare;
+            let (doc, now) = if over.is_empty() {
+                (doc, &now)
+            } else {
+                let d = without(doc, &over);
+                bare = (look::shot(cmd, &d, None, WEIGH_SIDE)?, d);
+                (&bare.1, &bare.0)
+            };
             let less = look::shot(cmd, &without(doc, &ids), None, WEIGH_SIDE)?;
             let d: Vec<f32> = now.lab.iter().zip(&less.lab).map(|(a, b)| (a[0] - b[0]).hypot(a[1] - b[1]).hypot(a[2] - b[2])).filter(|d| *d > 0.7).collect();
             let share = d.len() as f32 / now.lab.len().max(1) as f32;

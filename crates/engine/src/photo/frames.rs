@@ -54,15 +54,20 @@ fn inside(b: Edges, f: Edges) -> f64 {
 }
 
 /// The recorded elements and their boxes on this canvas.
-fn boxes(s: &Session, doc: &Document, r: Option<&Record>) -> Result<Vec<(String, Role, bool, Edges)>> {
+fn boxes(s: &Session, doc: &Document, r: Option<&Record>, unplaced: &mut Vec<String>) -> Result<Vec<(String, Role, bool, Edges)>> {
     let Some(r) = r else { return Ok(Vec::new()) };
     let shot = look::shot(FRAMES, doc, None, 512)?;
     let size = [f64::from(doc.size.width), f64::from(doc.size.height)];
     Ok(r.elements
         .iter()
         .filter_map(|e| {
-            let m = super::mask::element_on(FRAMES, s, doc, r, e, &shot).ok()?;
-            let b = super::review::bounds_of(&m, &shot, size)?;
+            let b = super::mask::element_on(FRAMES, s, doc, r, e, &shot).ok().and_then(|m| super::review::bounds_of(&m, &shot, size));
+            let Some(b) = b else {
+                if !e.protect.is_empty() {
+                    unplaced.push(e.id.clone());
+                }
+                return None;
+            };
             Some((e.id.clone(), e.role, !e.protect.is_empty(), [b[0], b[1], b[0] + b[2], b[1] + b[3]]))
         })
         .collect())
@@ -122,7 +127,8 @@ fn frames(s: &mut Session, p: &Value) -> Result<Value> {
     let doc = st.doc.clone();
     let record = super::record::load(&doc)?;
     let canvas = [f64::from(doc.size.width), f64::from(doc.size.height)];
-    let known_boxes = boxes(s, &doc, record.as_ref())?;
+    let mut unplaced = Vec::new();
+    let known_boxes = boxes(s, &doc, record.as_ref(), &mut unplaced)?;
     let subject = match p.get("subject") {
         None | Some(Value::Null) => known_boxes.iter().find(|b| b.1 == Role::Subject).map(|b| b.3).ok_or_else(|| {
             bad(FRAMES, "say what the picture is about: \"subject\":[x,y,width,height] in document pixels, or record an element with the role \"subject\" (photo.annotate)")
@@ -203,6 +209,7 @@ fn frames(s: &mut Session, p: &Value) -> Result<Value> {
         "shows": "1 is the whole picture; the frames follow, numbered",
         "frames": out, "leftOut": left_out,
         "note": "Check hands, feet and what the edges cut through before taking one: only recorded elements were considered. `operation` can go into a plan as it is, last.",
+        "notChecked": unplaced,
         "document": here(st),
     });
     if let (Some(v), Some(i)) = (v.as_object_mut(), image.as_object()) {
@@ -215,7 +222,7 @@ pub(crate) fn specs() -> Vec<CommandSpec> {
     vec![spec(
         FRAMES,
         "Suggest Frames",
-        r##"{"subject":element id | [x,y,width,height]?=the recorded subject,"aspect":"original|1:1|4:5|3:2|16:9|…"|[…]="original","looking":"left|right|viewer"="viewer" (where the subject looks, in the frame),"count":1..8=5,"maxSide":64..800=420 (each picture),"format":"png|jpeg"="png","quality":1..100=85} → {mime,base64,width,height (one sheet, numbered; 1 the whole picture),frames:[{id,why,frame,keepsPercent,megapixels,headroomPercent,keeps,cutsThrough,drops,operation}],leftOut:[{id,because}],document} (a few crops with a reason each, never through a protected element, not ranked; same question, same frames; changes nothing)"##,
+        r##"{"subject":element id | [x,y,width,height]?=the recorded subject,"aspect":"original|1:1|4:5|3:2|16:9|…"|[…]="original","looking":"left|right|viewer"="viewer" (where the subject looks, in the frame),"count":1..8=5,"maxSide":64..800=420 (each picture),"format":"png|jpeg"="png","quality":1..100=85} → {mime,base64,width,height (one sheet, numbered; 1 the whole picture),frames:[{id,why,frame,keepsPercent,megapixels,headroomPercent,keeps,cutsThrough,drops,operation}],leftOut:[{id,because}],notChecked:[protected elements that could not be placed on this canvas],document} (a few crops with a reason each, never through a protected element, not ranked; same question, same frames; changes nothing)"##,
         frames,
     )]
 }

@@ -111,9 +111,19 @@ A plan is data: it can be read, shown to the person, applied again and revised i
 - `photo.apply` puts the layers above the picture. If a step fails, the document is as it was.
 - `photo.revise` finds the plan's layers by their ids. A layer a person changed by hand since is
   not overwritten unless `overwrite` says so, and `untouched` lists what was left alone.
+- A filter is a merged copy of what lies below it. When an operation below one changes,
+  `photo.revise` makes the filter again at its place with its mask and strength, in every plan. A
+  filter changed by hand is left alone, and the reply warns that it still shows the older picture. A
+  change made by hand below a filter does not show through it until the next revision below it.
 - Places are kept in the coordinates of the original photograph, so elements and masks stay where
-  they belong after a crop, a rotation or a resize, and a crop can be taken back.
-- Undo and redo work as for any edit; the record notices and says `gone` or `applied`.
+  they belong after a plan's crop, straightened or not. A straight crop can be changed or taken back
+  with `photo.revise`, in a call of its own; masks and filters made on the cropped canvas are then
+  worked out on the whole one. A straightened one goes with `edit.undo`.
+- A canvas turned, flipped, resized or cropped outside a plan is not followed. It is noticed by its
+  size and by a coarse sampling of the picture, and recorded places are refused on it rather than
+  used in the wrong spot.
+- Undo and redo work as for any edit; the record notices and says `gone` or `applied`. If the record
+  can't be written, the edit is rolled back too.
 
 ## Masks
 
@@ -126,8 +136,8 @@ A mask is an expression, not a painted picture:
 
 Shapes, strokes, gradients, ranges of tone or colour, recorded elements, the selection, a channel
 or another layer's mask, joined with `all`, `any` and `subtract`, then `grow`, `refine`, `invert`,
-`feather` and `density`. Tones and colours are read from the picture without the plan's own
-layers, so a revision of an exposure does not move a mask. `subject` and `sky` are guesses from
+`feather` and `density`. Tones and colours are read from the picture without the layers of any
+plan, so a revision of an exposure does not move a mask, and the mask looked at is the mask used. `subject` and `sky` are guesses from
 contrast and colour, not recognition; the reply says so, and `photo.view {"show":"mask"}` shows
 what was selected. Given a `target`, the reply says how much falls outside it.
 
@@ -140,8 +150,8 @@ and something to consider. What the person accepted in `photo.begin` (`accept: [
 reported as `accepted`, not as a fault. `couldGo` names operations whose removal would hardly
 show.
 
-Differences are given in published units (ΔE2000, L*). How much is too much was judged by looking
-at photographs; `crates/engine/src/photo/review.rs` says how. A finding can be wrong. An empty list does
+Differences are given in published units (L*, and ΔE as the plain CIE 1976 distance in L\*a\*b\*).
+How much is too much was judged by looking at photographs; `crates/engine/src/photo/review.rs` says how. A finding can be wrong. An empty list does
 not make a good picture.
 
 `photo.finish` with `delivered` is refused when no picture of the final state was delivered to the
@@ -161,6 +171,13 @@ Nothing leaves the machine through these commands. No thumbnails are written to 
 stored or compared (the detector gives a box and a score), and the taste profile lives in the
 session's memory unless the person exports it. What an MCP client does with the pictures it asked
 for is up to that client: a cloud model sees them.
+
+`noLocation` takes out the position from EXIF and XMP under any writer's prefix, the place names of
+IPTC and Photoshop (city, sublocation, region, country), and text entries that name a place. What
+can't be parsed is dropped, not kept. It does not read captions or look into the picture: a street
+sign or a sentence in the description stays. Placed originals (smart objects) are whole files with
+data of their own; a layered copy with them in it is refused, and a flat copy does not contain
+them. A copy with something left out never replaces a file.
 
 ## Runs with real photographs
 

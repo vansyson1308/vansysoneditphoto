@@ -187,6 +187,55 @@ pub struct Canvas {
     pub width: u32,
     pub height: u32,
     pub to_source: Map,
+    /// The picture under the plans on this canvas, in a few places: two canvases of one size are
+    /// told apart by it, and a flip or move made by hand is noticed.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub look: Vec<u8>,
+}
+
+/// Places along each side where a canvas is sampled.
+const LOOK_SIDE: i64 = 12;
+/// Below this likeness (a correlation, 1 is the same) it is another canvas. Tone and colour edits
+/// and retouching stay far above it, a flip or a turn below.
+const SAME_CANVAS: f32 = 0.8;
+
+impl Canvas {
+    /// The canvas of `doc`; `ours` are the layers the plans made.
+    pub fn of(doc: &Document, ours: &[magicpic_doc::LayerId], to_source: Map) -> Self {
+        Canvas { width: doc.size.width, height: doc.size.height, to_source, look: canvas_look(doc, ours) }
+    }
+}
+
+fn canvas_look(doc: &Document, ours: &[magicpic_doc::LayerId]) -> Vec<u8> {
+    // Tone and colour say nothing about where things are: leave out adjustments of any origin.
+    let tone = doc.walk().into_iter().map(|(_, _, l)| l).filter(|l| matches!(l.content, magicpic_doc::LayerContent::Adjustment(_))).map(|l| l.id);
+    let hidden: Vec<magicpic_doc::LayerId> = tone.chain(ours.iter().copied()).collect();
+    let d = super::plan::without(doc, &hidden);
+    let at = |i: i64, n: u32| ((2 * i + 1) * i64::from(n) / (2 * LOOK_SIDE)) as i32;
+    (0..LOOK_SIDE * LOOK_SIDE)
+        .map(|i| {
+            let (x, y) = (at(i % LOOK_SIDE, d.size.width), at(i / LOOK_SIDE, d.size.height));
+            let px = magicpic_compose::render(&d, magicpic_geom::Rect::new(x, y, x + 1, y + 1)).into_px();
+            px.first().map_or(0, |p| ((p[0] + p[1] + p[2]) / 3.0 * p[3] * 255.0).clamp(0.0, 255.0) as u8)
+        })
+        .collect()
+}
+
+/// How alike two samplings are, 1 for the same. An even picture says nothing and is not doubted.
+fn alike(a: &[u8], b: &[u8]) -> f32 {
+    if a.is_empty() || a.len() != b.len() || a == b {
+        return 1.0;
+    }
+    let n = a.len() as f32;
+    let mean = |v: &[u8]| v.iter().map(|x| f32::from(*x)).sum::<f32>() / n;
+    let (ma, mb) = (mean(a), mean(b));
+    let (mut ab, mut aa, mut bb) = (0.0f32, 0.0f32, 0.0f32);
+    for (x, y) in a.iter().zip(b) {
+        let (x, y) = (f32::from(*x) - ma, f32::from(*y) - mb);
+        (ab, aa, bb) = (ab + x * y, aa + x * x, bb + y * y);
+    }
+    // Less than about two steps of 255 of variation.
+    if aa.min(bb) < 4.0 * n { 1.0 } else { (ab / (aa * bb).sqrt()).min(0.999) }
 }
 
 // --- the brief -----------------------------------------------------------------------------
@@ -502,7 +551,7 @@ impl Record {
         Record {
             magicpic_photo: RECORD_VERSION,
             source: picture,
-            canvases: vec![Canvas { width: doc.size.width, height: doc.size.height, to_source: Map::IDENTITY }],
+            canvases: vec![Canvas::of(doc, &[], Map::IDENTITY)],
             brief: Brief::default(),
             observations: Vec::new(),
             elements: Vec::new(),
@@ -516,7 +565,19 @@ impl Record {
 
     /// The map from `doc`'s canvas to source pixels, if the record knows that canvas.
     pub fn to_source(&self, doc: &Document) -> Option<Map> {
-        self.canvases.iter().rev().find(|c| (c.width, c.height) == (doc.size.width, doc.size.height)).map(|c| c.to_source)
+        let sized = |c: &&Canvas| (c.width, c.height) == (doc.size.width, doc.size.height);
+        let mut known = self.canvases.iter().rev().filter(sized).peekable();
+        known.peek()?;
+        let look = canvas_look(doc, &super::plan::ours(doc, self));
+        // The most alike, the newest among equals.
+        let mut best: Option<(f32, Map)> = None;
+        for c in known {
+            let k = alike(&c.look, &look);
+            if k >= SAME_CANVAS && best.is_none_or(|(b, _)| k > b) {
+                best = Some((k, c.to_source));
+            }
+        }
+        best.map(|(_, m)| m)
     }
 
     /// The map from source pixels to `doc`'s canvas.
@@ -567,14 +628,15 @@ pub(crate) fn is_record(n: &Note) -> bool {
 
 /// The readable part of a record note, without its data.
 pub(crate) fn readable(n: &Note) -> Option<&str> {
-    is_record(n).then(|| n.text.split_once(MARK).map_or(n.text.as_str(), |(t, _)| t))
+    is_record(n).then(|| n.text.rsplit_once(MARK).map_or(n.text.as_str(), |(t, _)| t))
 }
 
 /// The record stored in `doc`, if it has one. One that cannot be read is an error, never a
 /// silent blank: writing over it would lose it.
 pub(crate) fn load(doc: &Document) -> Result<Option<Record>> {
     let Some(n) = doc.notes.iter().find(|n| is_record(n)) else { return Ok(None) };
-    let text = n.text.split_once(MARK).map_or("", |(_, t)| t);
+    // The last mark: the readable part above it holds the person's own words, the data no line breaks.
+    let text = n.text.rsplit_once(MARK).map_or("", |(_, t)| t);
     let hint = "`photo.begin` with \"restart\": true starts a new one";
     let v: Value = serde_json::from_str(text).map_err(|e| EngineError::Other(format!("the photo record in this document can't be read ({e}); {hint}")))?;
     match v.get("magicpicPhoto").and_then(Value::as_u64) {
@@ -588,6 +650,11 @@ pub(crate) fn load(doc: &Document) -> Result<Option<Record>> {
     let sound = |m: &Map| m.0.iter().all(|v| v.is_finite()) && m.inverse().is_some();
     if r.canvases.is_empty() || !r.canvases.iter().all(|c| sound(&c.to_source)) {
         return Err(EngineError::Other(format!("the photo record in this document has no usable canvas; {hint}")));
+    }
+    let near = |a: &Area| a.bounds().is_none_or(|b| b.iter().all(|v| v.is_finite() && v.abs() < 1e7));
+    let areas = r.elements.iter().flat_map(|e| &e.area).chain(r.observations.iter().flat_map(|o| &o.area));
+    if !{ areas }.all(near) || r.elements.len() > MAX_ITEMS || r.observations.len() > MAX_ITEMS {
+        return Err(EngineError::Other(format!("the photo record in this document names places no picture has; {hint}")));
     }
     Ok(Some(r))
 }
@@ -605,8 +672,10 @@ pub(crate) fn need(s: &Session, cmd: &str) -> Result<Record> {
 pub(crate) fn save(s: &mut Session, mut r: Record) -> Result<()> {
     let mut text = r.to_text()?;
     while text.len() > MAX_RECORD {
-        // The newest plan and everything applied stay.
-        if let Some(i) = r.plans.iter().enumerate().position(|(i, p)| i + 1 < r.plans.len() && p.applied.is_empty()) {
+        // The newest plan and everything applied stay; undoing far back finds fewer old states.
+        if let Some(p) = r.plans.iter_mut().filter(|p| p.versions.len() > 2).max_by_key(|p| p.versions.len()) {
+            p.versions.remove(0);
+        } else if let Some(i) = r.plans.iter().enumerate().position(|(i, p)| i + 1 < r.plans.len() && p.applied.is_empty()) {
             r.plans.remove(i);
         } else if r.directions.len() > 1 {
             r.directions.remove(0);
@@ -644,11 +713,20 @@ fn put(st: &mut DocState, text: Option<String>) {
 }
 
 /// Stepping through history: the record stays as it is in `from`. History states hold whole
-/// documents, and the record is not part of the picture a step changed.
-pub(crate) fn carry_record(from: &Document, to: &mut Arc<Document>) {
+/// documents, and the record is not part of the picture a step changed. A step that took the
+/// record out (deleting the note, removing private data) is the exception: undoing it brings the
+/// record back, and redoing it takes it out again. Call this before anything else changes `to`.
+pub(crate) fn carry_record(forgotten: &mut std::sync::Weak<Document>, from: &Arc<Document>, to: &mut Arc<Document>) {
     let now = from.notes.iter().find(|n| is_record(n));
     let then = to.notes.iter().find(|n| is_record(n));
     if now.map(|n| &n.text) == then.map(|n| &n.text) {
+        return;
+    }
+    if now.is_none() {
+        *forgotten = Arc::downgrade(from);
+        return;
+    }
+    if then.is_none() && std::ptr::eq(forgotten.as_ptr(), Arc::as_ptr(to)) {
         return;
     }
     let now = now.cloned();
@@ -797,6 +875,10 @@ fn annotate(s: &mut Session, p: &Value) -> Result<Value> {
     if observations.is_empty() && elements.is_empty() && remove.is_empty() {
         return Err(bad(ANNOTATE, "pass `observations`, `elements` or `remove`"));
     }
+    let many = || bad(ANNOTATE, format!("at most {MAX_ITEMS} observations and {MAX_ITEMS} elements"));
+    if observations.len() > MAX_ITEMS || elements.len() > MAX_ITEMS || remove.len() > 2 * MAX_ITEMS {
+        return Err(many());
+    }
     let mut r = need(s, ANNOTATE)?;
     let picture = super::look::fingerprint(s)?;
     let st = s.active().ok_or(EngineError::NoDocument)?;
@@ -879,7 +961,7 @@ fn annotate(s: &mut Session, p: &Value) -> Result<Value> {
         ids.push(e.id);
     }
     if r.observations.len() > MAX_ITEMS || r.elements.len() > MAX_ITEMS {
-        return Err(bad(ANNOTATE, format!("at most {MAX_ITEMS} observations and {MAX_ITEMS} elements")));
+        return Err(many());
     }
     let counts = json!({"observations": r.observations.len(), "elements": r.elements.len()});
     let protected: Vec<Value> = r.elements.iter().filter(|e| !e.protect.is_empty()).map(|e| json!({"id": e.id, "protect": e.protect})).collect();

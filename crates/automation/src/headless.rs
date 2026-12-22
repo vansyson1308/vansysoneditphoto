@@ -400,6 +400,23 @@ impl Headless {
             }
         };
         let target_text = target.to_str().ok_or_else(|| AutomationError::BadRequest("automation paths must be valid UTF-8".into()))?;
+        if remove.is_some() {
+            // What it leaves out can't be put back, so it never takes the place of a file: that
+            // could be the master or the photograph itself.
+            if self.exists_for_write(target_text) {
+                return Err(AutomationError::BadRequest(format!(
+                    "`{target_text}` is there already; a copy without its metadata never replaces a file. Choose a new name"
+                )));
+            }
+            let kind = format.map(|f| f.trim_start_matches('.').to_ascii_lowercase()).or_else(|| file_cmds::extension(target_text)).unwrap_or_default();
+            let inside = magicpic_engine::photo::private::embedded_originals(&doc);
+            if !inside.is_empty() && ["pcraft", "psd", "psb", "psdt", "ora", "xcf", "tif", "tiff"].contains(&kind.as_str()) {
+                return Err(AutomationError::BadRequest(format!(
+                    "a .{kind} file would keep the placed originals ({}) with their own camera data and place. Export a flat copy (.jpg, .png), or rasterize those layers first",
+                    inside.join(", ")
+                )));
+            }
+        }
         let mut verified: Option<(PathBuf, u64)> = None;
         let mut warnings = match &self.filesystem {
             Filesystem::Denied => return Err(AutomationError::BadRequest("automation filesystem access is not granted: write authority is absent".into())),
@@ -506,7 +523,8 @@ impl Headless {
         let normal = params.get("view").and_then(Value::as_str).is_none_or(|v| v == "normal") && params.get("layer").is_none_or(Value::is_null);
         let region = params.get("region").cloned();
         let v = self.command_run("seeing.view", params)?;
-        if normal {
+        // One that is too large to send was not seen.
+        if normal && v["base64"].as_str().is_none_or(|b| crate::budgets::check_png(b.len() / 4 * 3).is_ok()) {
             self.looked(i, region.as_ref());
         }
         Ok(v)
@@ -565,7 +583,9 @@ impl Headless {
         if !matches!(&self.filesystem, Filesystem::TrustedLocal) {
             crate::budgets::check_png(png.len())?;
         }
-        self.looked(i, None);
+        if crate::budgets::check_png(png.len()).is_ok() {
+            self.looked(i, None);
+        }
         Ok(png)
     }
 

@@ -267,7 +267,7 @@ pub struct SaveParams {
     /// What the file says about the photograph: "all" (default) keeps the camera data, "noLocation"
     /// leaves out where it was taken, "none" leaves out camera data, captions, XMP and the
     /// photographic record. The open document keeps everything; needs `path`. Headless mode; in
-    /// bridge mode run photo.cleanMetadata, save, and undo it.
+    /// bridge mode run photo.cleanMetadata in a duplicate and save that under a new name.
     #[serde(default)]
     pub metadata: Option<String>,
     #[serde(default)]
@@ -1802,7 +1802,9 @@ impl MagicpicMcp {
         };
         if let Some(b) = self.bridge_client() {
             if remove.is_some() {
-                return Ok(fail("bridge mode saves the document as it is: run photo.cleanMetadata, save the copy, then edit.undo"));
+                return Ok(fail(
+                    "bridge mode saves the document as it is: make a copy (image.duplicate), run photo.cleanMetadata in it, save it under a new name and close it",
+                ));
             }
             // The bridge forwards to the running app's `app.save`. It takes an optional path
             // (without one it writes back to the document's own layered file, as headless does)

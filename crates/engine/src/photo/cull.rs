@@ -40,6 +40,11 @@ pub struct Thumb {
 const GRID: usize = 6;
 
 impl Thumb {
+    /// Memory it takes, for a cache.
+    pub fn bytes(&self) -> usize {
+        self.picture.2.len() * size_of::<[f32; 4]>()
+    }
+
     /// Measured on a reduction of at most 1024 pixels, shown at `side`.
     pub fn of(s: &Session, doc: &Document, side: u32) -> Result<Thumb> {
         let shot = look::shot(SHEET, doc, None, 1024)?;

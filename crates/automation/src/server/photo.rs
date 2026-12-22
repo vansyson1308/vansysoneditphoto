@@ -206,9 +206,9 @@ impl MagicpicMcp {
         if revision.is_none() && document.is_none() {
             return Ok(());
         }
-        if !matches!(id, "photo.apply" | "photo.revise") {
+        if !matches!(id, "photo.apply" | "photo.revise" | "photo.cleanMetadata") {
             return Err(AutomationError::BadRequest(format!(
-                "`expect_revision` and `expect_document` guard edits; `{id}` is not one (photo.apply and photo.revise are)"
+                "`expect_revision` and `expect_document` guard edits; `{id}` is not one (photo.apply, photo.revise and photo.cleanMetadata are)"
             )));
         }
         let Some(o) = params.as_object_mut() else { return Err(AutomationError::BadRequest("`params` must be an object".into())) };

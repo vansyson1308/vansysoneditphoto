@@ -16,7 +16,6 @@
 use magicpic_color::PixelFormat;
 use magicpic_geom::Rect;
 use magicpic_raster::Surface;
-use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 
 use crate::segment::{RgbImage, Sampler};
@@ -93,6 +92,15 @@ impl RefineParams {
 
 /// Box mean with radius `r` (window clipped to the image, divided by the pixel count).
 pub fn box_mean(src: &[f32], w: usize, h: usize, r: usize) -> Vec<f32> {
+    #[cfg(not(target_arch = "wasm32"))]
+    return box_mean_threads(src, w, h, r);
+    #[cfg(target_arch = "wasm32")]
+    box_mean_serial(src, w, h, r)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn box_mean_threads(src: &[f32], w: usize, h: usize, r: usize) -> Vec<f32> {
+    use rayon::prelude::*;
     if w == 0 || h == 0 {
         return Vec::new();
     }
@@ -141,6 +149,38 @@ pub fn box_mean(src: &[f32], w: usize, h: usize, r: usize) -> Vec<f32> {
             to.copy_from_slice(&strip[y * n..(y + 1) * n]);
         }
     });
+    out
+}
+
+/// [`box_mean`] on one thread: what a browser runs, and what the threaded one is tested against.
+#[cfg(any(test, target_arch = "wasm32"))]
+fn box_mean_serial(src: &[f32], w: usize, h: usize, r: usize) -> Vec<f32> {
+    let mut tmp = vec![0.0f32; w * h];
+    let mut pre = vec![0.0f64; w.max(h) + 1];
+    for y in 0..h {
+        let row = &src[y * w..(y + 1) * w];
+        for x in 0..w {
+            pre[x + 1] = pre[x] + row[x] as f64;
+        }
+        for x in 0..w {
+            let (lo, hi) = (x.saturating_sub(r), (x + r + 1).min(w));
+            tmp[y * w + x] = ((pre[hi] - pre[lo]) / (hi - lo) as f64) as f32;
+        }
+    }
+    let mut out = vec![0.0f32; w * h];
+    let mut col = vec![0.0f64; (h + 1) * w];
+    for y in 0..h {
+        for x in 0..w {
+            col[(y + 1) * w + x] = col[y * w + x] + tmp[y * w + x] as f64;
+        }
+    }
+    for y in 0..h {
+        let (lo, hi) = (y.saturating_sub(r), (y + r + 1).min(h));
+        let n = (hi - lo) as f64;
+        for x in 0..w {
+            out[y * w + x] = ((col[hi * w + x] - col[lo * w + x]) / n) as f32;
+        }
+    }
     out
 }
 
@@ -499,7 +539,10 @@ fn refine_mask_with(
         (*t, core(&out))
     };
     #[cfg(not(target_arch = "wasm32"))]
-    let results: Vec<(Rect, Vec<u8>)> = { tiles.par_iter().map(run).collect() };
+    let results: Vec<(Rect, Vec<u8>)> = {
+        use rayon::prelude::*;
+        tiles.par_iter().map(run).collect()
+    };
     #[cfg(target_arch = "wasm32")]
     let results: Vec<(Rect, Vec<u8>)> = tiles.iter().map(run).collect();
     let bw = bbox.width() as usize;
@@ -639,7 +682,10 @@ pub fn refine_surface_with_interrupt(
             return Ok(());
         }
         #[cfg(not(target_arch = "wasm32"))]
-        let results: Vec<_> = { pending.par_iter().map(&run).collect() };
+        let results: Vec<_> = {
+            use rayon::prelude::*;
+            pending.par_iter().map(&run).collect()
+        };
         #[cfg(target_arch = "wasm32")]
         let results: Vec<_> = pending.iter().map(&run).collect();
         if interrupt.cancelled() {
@@ -796,6 +842,7 @@ fn tiles_of(area: Rect) -> Vec<Rect> {
 fn par_tiles<T: Send>(tiles: &[Rect], f: impl Fn(&Rect) -> Option<T> + Sync + Send) -> Vec<T> {
     #[cfg(not(target_arch = "wasm32"))]
     {
+        use rayon::prelude::*;
         tiles.par_iter().filter_map(f).collect()
     }
     #[cfg(target_arch = "wasm32")]
@@ -1293,37 +1340,6 @@ mod tests {
                 }
             }
         }
-    }
-
-    /// The single-threaded version the parallel one replaced.
-    fn box_mean_serial(src: &[f32], w: usize, h: usize, r: usize) -> Vec<f32> {
-        let mut tmp = vec![0.0f32; w * h];
-        let mut pre = vec![0.0f64; w.max(h) + 1];
-        for y in 0..h {
-            let row = &src[y * w..(y + 1) * w];
-            for x in 0..w {
-                pre[x + 1] = pre[x] + row[x] as f64;
-            }
-            for x in 0..w {
-                let (lo, hi) = (x.saturating_sub(r), (x + r + 1).min(w));
-                tmp[y * w + x] = ((pre[hi] - pre[lo]) / (hi - lo) as f64) as f32;
-            }
-        }
-        let mut out = vec![0.0f32; w * h];
-        let mut col = vec![0.0f64; (h + 1) * w];
-        for y in 0..h {
-            for x in 0..w {
-                col[(y + 1) * w + x] = col[y * w + x] + tmp[y * w + x] as f64;
-            }
-        }
-        for y in 0..h {
-            let (lo, hi) = (y.saturating_sub(r), (y + r + 1).min(h));
-            let n = (hi - lo) as f64;
-            for x in 0..w {
-                out[y * w + x] = ((col[hi * w + x] - col[lo * w + x]) / n) as f32;
-            }
-        }
-        out
     }
 
     #[test]

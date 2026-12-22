@@ -39,6 +39,7 @@ impl Session {
                 true
             }
             Some((mut d, layers)) => {
+                crate::photo::carry_record(&mut st.photo_forgotten, &st.doc, &mut d);
                 // Save As changes file identity outside history, just like the saved path.
                 if d.name != st.doc.name {
                     Arc::make_mut(&mut d).name.clone_from(&st.doc.name);
@@ -46,7 +47,6 @@ impl Session {
                 if keep_visibility {
                     carry_visibility(&st.doc, &mut d, &changed);
                 }
-                crate::photo::carry_record(&st.doc, &mut d);
                 // Pixels this step can have touched, so the canvas recomposites only that
                 // (it recomposited everything before).
                 let damage = layer_multi_cmds::step_damage(&d, &st.doc);
@@ -79,6 +79,7 @@ impl Session {
         st.coalesce = None;
         match st.history.redo(st.doc.clone()) {
             Some((mut d, layers)) => {
+                crate::photo::carry_record(&mut st.photo_forgotten, &st.doc, &mut d);
                 if d.name != st.doc.name {
                     Arc::make_mut(&mut d).name.clone_from(&st.doc.name);
                 }
@@ -87,7 +88,6 @@ impl Session {
                     let changed = st.history.current_visibility().to_vec();
                     carry_visibility(&st.doc, &mut d, &changed);
                 }
-                crate::photo::carry_record(&st.doc, &mut d);
                 let damage = layer_multi_cmds::step_damage(&st.doc, &d);
                 let before = std::mem::replace(&mut st.doc, d);
                 let keep_clean = st.keeps_clean(&before);
@@ -131,13 +131,13 @@ impl Session {
             }
             return undone;
         };
+        crate::photo::carry_record(&mut st.photo_forgotten, &st.doc, &mut d);
         if d.name != st.doc.name {
             Arc::make_mut(&mut d).name.clone_from(&st.doc.name);
         }
         if keep_visibility {
             carry_visibility(&st.doc, &mut d, &changed);
         }
-        crate::photo::carry_record(&st.doc, &mut d);
         let damage = layer_multi_cmds::step_damage(&d, &st.doc);
         let before = std::mem::replace(&mut st.doc, d);
         // Taking back a selection-only step keeps a clean document clean, as Undo does (#6865).

@@ -679,7 +679,10 @@ fn a_crop_moves_every_recorded_place_and_can_be_taken_back() {
         if angle == 0.0 {
             run(&mut s, "photo.revise", json!({"changes": [{"operation": "crop", "params": {"x": 40, "width": 160}}]}));
             assert_eq!(s.active().unwrap().doc.size.width, 160);
-            run(&mut s, "photo.revise", json!({"changes": [{"operation": "crop", "remove": true}, {"operation": "lift", "remove": true}]}));
+            let both = json!({"changes": [{"operation": "crop", "remove": true}, {"operation": "lift", "remove": true}]});
+            assert!(fails(&mut s, "photo.revise", both).contains("call of its own"));
+            run(&mut s, "photo.revise", json!({"changes": [{"operation": "crop", "remove": true}]}));
+            run(&mut s, "photo.revise", json!({"changes": [{"operation": "lift", "remove": true}]}));
             assert_eq!(pixels(&s), before, "nothing was cut away");
         } else {
             assert!(fails(&mut s, "photo.revise", json!({"changes": [{"operation": "crop", "remove": true}]})).contains("edit.undo"));
@@ -962,4 +965,270 @@ fn a_guessed_mask_says_that_it_is_a_guess() {
             assert!(warned(&v), "{guess}: {}", v["mask"]);
         }
     }
+}
+
+/// Largest difference between two pictures.
+fn furthest(a: &[[f32; 4]], b: &[[f32; 4]]) -> f32 {
+    a.iter().flatten().zip(b.iter().flatten()).map(|(a, b)| (a - b).abs()).fold(0.0, f32::max)
+}
+
+fn soften(id: &str) -> Value {
+    json!({"id": id, "purpose": "softer", "kind": "filter", "params": {"filter": "filter.blur.gaussianBlur", "radius": 2.0}})
+}
+
+fn lift(ev: f32) -> Value {
+    json!({"id": "lift", "purpose": "brighter", "kind": "exposure", "params": {"exposure": ev}})
+}
+
+fn plan_and_apply(s: &mut Session, operations: Value) {
+    run(s, "photo.plan", json!({"intention": "x", "operations": operations}));
+    run(s, "photo.apply", json!({}));
+}
+
+#[test]
+fn a_change_under_a_filter_shows_through_it() {
+    // What the picture should be: the same operations applied from the start.
+    let want = |ops: Value| {
+        let mut s = paint(8, window);
+        begin(&mut s, json!({"request": "x"}));
+        plan_and_apply(&mut s, ops);
+        pixels(&s)
+    };
+    let mut s = paint(8, window);
+    begin(&mut s, json!({"request": "x"}));
+    plan_and_apply(&mut s, json!([lift(0.8), soften("soft"), soften("softer")]));
+    let first = pixels(&s);
+    let v = run(&mut s, "photo.review", json!({}));
+    assert_eq!(v["couldGo"], json!([]), "what lies under a filter is weighed without it: {v}");
+    let v = run(&mut s, "photo.revise", json!({"changes": [{"operation": "lift", "params": {"exposure": 0.2}}]}));
+    assert_eq!(v["untouched"], json!(["soft", "softer"]));
+    assert!(furthest(&pixels(&s), &want(json!([lift(0.2), soften("soft"), soften("softer")]))) < 0.01);
+    // One step back takes the filters back too, and the record follows.
+    run(&mut s, "edit.undo", json!({}));
+    assert_eq!(pixels(&s), first);
+    run(&mut s, "photo.revise", json!({"changes": [{"operation": "lift", "remove": true}]}));
+    assert!(furthest(&pixels(&s), &want(json!([soften("soft"), soften("softer")]))) < 0.01);
+    // It comes back where it was, not on top.
+    run(&mut s, "photo.revise", json!({"changes": [{"operation": "lift", "restore": true}]}));
+    assert!(furthest(&pixels(&s), &first) < 0.01);
+    // A filter's own change does not take in the layers above it.
+    let mut s = paint(8, window);
+    begin(&mut s, json!({"request": "x"}));
+    plan_and_apply(&mut s, json!([soften("soft"), lift(0.8)]));
+    run(&mut s, "photo.revise", json!({"changes": [{"operation": "soft", "params": {"radius": 1.0}}]}));
+    let mut once = soften("soft");
+    once["params"]["radius"] = json!(1.0);
+    assert!(furthest(&pixels(&s), &want(json!([once, lift(0.8)]))) < 0.01, "the lift is there once");
+}
+
+#[test]
+fn a_filter_changed_by_hand_is_left_alone_with_a_word() {
+    let mut s = paint(8, window);
+    begin(&mut s, json!({"request": "x"}));
+    plan_and_apply(&mut s, json!([lift(0.8), soften("soft")]));
+    let id = s.active().unwrap().doc.layers.last().unwrap().id;
+    s.edit("By hand", |d, _| {
+        d.layer_mut(id).unwrap().opacity = 0.5;
+        Ok(())
+    })
+    .unwrap();
+    let v = run(&mut s, "photo.revise", json!({"changes": [{"operation": "lift", "strength": 0.5}]}));
+    assert!(v["warnings"][0].as_str().unwrap().contains("changed by hand"), "{v}");
+    assert_eq!(s.active().unwrap().doc.layers.last().unwrap().opacity, 0.5);
+}
+
+#[test]
+fn work_done_on_a_crop_reaches_the_whole_picture_when_the_crop_goes() {
+    let mut s = paint(8, window);
+    begin(&mut s, json!({"request": "x"}));
+    plan_and_apply(&mut s, json!([lift(0.3), {"id": "crop", "purpose": "closer", "kind": "crop", "params": {"x": 60, "y": 20, "width": 120, "height": 120}}]));
+    run(
+        &mut s,
+        "photo.plan",
+        json!({"intention": "y", "operations": [
+        {"id": "warm", "purpose": "warmer", "kind": "exposure", "params": {"exposure": -0.5}, "mask": {"box": [0, 0, 60, 120]}}, soften("soft")]}),
+    );
+    run(&mut s, "photo.apply", json!({}));
+    let v = run(&mut s, "photo.revise", json!({"plan": "plan-1", "changes": [{"operation": "crop", "remove": true}]}));
+    assert_eq!(v["warnings"], json!([]));
+    let now = pixels(&s);
+    assert_eq!(now.len(), (W * H) as usize);
+    let r = record::need(&s, "test").unwrap();
+    let states: Vec<_> = r.plans.iter().map(|p| plan::state_word(p, &s.active().unwrap().doc)).collect();
+    assert_eq!(states, ["applied", "applied"]);
+    // The filter covers what the crop hid, as if the crop had never been.
+    let mut t = paint(8, window);
+    begin(&mut t, json!({"request": "x"}));
+    plan_and_apply(&mut t, json!([lift(0.3)]));
+    run(
+        &mut t,
+        "photo.plan",
+        json!({"intention": "y", "operations": [
+        {"id": "warm", "purpose": "warmer", "kind": "exposure", "params": {"exposure": -0.5}, "mask": {"box": [60, 20, 60, 120]}}, soften("soft")]}),
+    );
+    run(&mut t, "photo.apply", json!({}));
+    assert!(furthest(&now, &pixels(&t)) < 0.02, "{}", furthest(&now, &pixels(&t)));
+    // Both plans are still their own: nothing counts as changed by hand.
+    let v = run(&mut s, "photo.status", json!({"full": true}));
+    assert!(!v.to_string().contains("\"changedByHand\":true"), "{v}");
+}
+
+#[test]
+fn canvases_of_one_size_are_told_apart() {
+    let mut s = paint(8, window);
+    begin(&mut s, json!({"request": "x"}));
+    face_marked(&mut s, json!(["light"]));
+    // Two crops of the same size, one after the other.
+    for x in [80, 40] {
+        let old = record::need(&s, "test").unwrap().plans.len();
+        run(
+            &mut s,
+            "photo.plan",
+            json!({"intention": "x", "operations": [
+            {"id": "crop", "purpose": "closer", "kind": "crop", "params": {"x": x, "y": 20, "width": 120, "height": 120}}]}),
+        );
+        assert_eq!(record::need(&s, "test").unwrap().plans.len(), old + 1);
+        run(&mut s, "photo.apply", json!({}));
+        let doc = s.active().unwrap().doc.clone();
+        let m = record::need(&s, "test").unwrap().to_source(&doc).unwrap();
+        assert_eq!((m.0[2], m.0[5]), (f64::from(x), 20.0));
+        run(&mut s, "edit.undo", json!({}));
+        // The plan is a crop and nothing else: the canvas says that it was undone.
+        let r = record::need(&s, "test").unwrap();
+        assert_eq!(plan::state_word(r.plans.last().unwrap(), &s.active().unwrap().doc), "gone");
+    }
+    run(&mut s, "edit.redo", json!({}));
+    let doc = s.active().unwrap().doc.clone();
+    assert_eq!(record::need(&s, "test").unwrap().to_source(&doc).unwrap().0[2], 40.0);
+    run(&mut s, "edit.undo", json!({}));
+    // Turned over by hand, recorded places mean nothing any more.
+    run(&mut s, "image.imageRotation.flipCanvasHorizontal", json!({}));
+    assert!(fails(&mut s, "photo.plan", json!({"intention": "x", "operations": [lift(0.2)]})).contains("outside a plan"));
+}
+
+#[test]
+fn masks_are_the_ones_that_were_looked_at() {
+    let bright = json!({"light": [70, 100]});
+    let mut s = paint(8, window);
+    begin(&mut s, json!({"request": "x"}));
+    let share = |s: &mut Session| run(s, "photo.mask", json!({"mask": bright}))["stats"]["touchedPercent"].clone();
+    let before = share(&mut s);
+    plan_and_apply(&mut s, json!([lift(-2.0)]));
+    assert_eq!(share(&mut s), before, "an earlier plan does not move the mask");
+    let mut op = lift(0.2);
+    op["mask"] = bright.clone();
+    let v = run(&mut s, "photo.plan", json!({"intention": "x", "operations": [op]}));
+    assert_eq!(v["rehearsal"]["masks"][0]["mask"]["touchedPercent"], before, "{v}");
+}
+
+#[test]
+fn commands_may_only_add_layers() {
+    let mut s = paint(8, window);
+    begin(&mut s, json!({"request": "x"}));
+    let name = s.active().unwrap().doc.layers[0].id.0;
+    for (steps, why) in [
+        (json!([{"id": "layer.new.layer"}, {"id": "layer.setProps", "params": {"layer": name, "name": "mine"}}]), "changed the layer"),
+        (json!([{"id": "layer.new.layer"}, {"id": "image.canvasSize", "params": {"width": 300, "height": 200}}]), "canvas"),
+    ] {
+        let e = fails(&mut s, "photo.plan", json!({"intention": "x", "operations": [{"id": "c", "purpose": "p", "kind": "commands", "steps": steps}]}));
+        assert!(e.contains(why), "{e}");
+    }
+}
+
+#[test]
+fn a_filter_never_fills_an_empty_layer_of_the_person() {
+    let mut s = paint(8, window);
+    begin(&mut s, json!({"request": "x"}));
+    run(&mut s, "layer.new.layer", json!({}));
+    let empty = s.active().unwrap().doc.layers[1].clone();
+    plan_and_apply(&mut s, json!([soften("soft")]));
+    let doc = &s.active().unwrap().doc;
+    assert_eq!((doc.layers.len(), &doc.layers[1]), (3, &empty));
+}
+
+#[test]
+fn words_that_look_like_the_record_do_not_break_it() {
+    let mut s = paint(8, window);
+    begin(&mut s, json!({"request": "calm\nrecord: {\"magicpicPhoto\":1} please"}));
+    assert!(run(&mut s, "photo.status", json!({}))["brief"]["request"].as_str().unwrap().contains("please"));
+    let v = run(&mut s, "document.inspect", json!({}));
+    assert!(v["notes"][0]["text"].as_str().unwrap().contains("please"));
+}
+
+#[test]
+fn undoing_a_deletion_of_the_record_brings_it_back_and_redo_takes_it_again() {
+    let has = |s: &Session| s.active().unwrap().doc.notes.iter().any(record::is_record);
+    let mut s = paint(8, window);
+    begin(&mut s, json!({"request": "x"}));
+    run(&mut s, "photo.cleanMetadata", json!({"remove": "all"}));
+    assert!(!has(&s));
+    run(&mut s, "edit.undo", json!({}));
+    assert!(has(&s));
+    run(&mut s, "edit.redo", json!({}));
+    assert!(!has(&s), "what was cleaned stays clean");
+    run(&mut s, "edit.undo", json!({}));
+    assert!(has(&s) && s.active().unwrap().doc.notes.len() == 1);
+}
+
+#[test]
+fn a_hostile_record_is_an_error_not_a_crash_or_a_wait() {
+    let mut s = paint(8, window);
+    begin(&mut s, json!({"request": "x"}));
+    face_marked(&mut s, json!(["light"]));
+    // Elements that name one another several times each: 8 × 8 × 8 parts.
+    let elements: Vec<Value> = (0..4)
+        .map(|i| {
+            let area: Vec<Value> =
+                if i == 3 { vec![json!({"box": [0, 0, 9, 9]})] } else { (0..8).map(|_| json!({"mask": {"element": format!("e{}", i + 1)}})).collect() };
+            json!({"id": format!("e{i}"), "role": "unknown", "area": area})
+        })
+        .collect();
+    for e in elements.iter().rev() {
+        run(&mut s, "photo.annotate", json!({"elements": [e]}));
+    }
+    assert!(fails(&mut s, "photo.mask", json!({"mask": {"element": "e0"}})).contains("parts"));
+    // Places no picture has.
+    let text = s.active().unwrap().doc.notes[0].text.clone();
+    let broken = text.replace("[90.0,40.0,60.0,80.0]", "[1e300,40.0,60.0,80.0]");
+    assert_ne!(text, broken);
+    s.edit("Broken", |d, _| {
+        d.notes[0].text = broken;
+        Ok(())
+    })
+    .unwrap();
+    assert!(fails(&mut s, "photo.status", json!({})).contains("no picture has"));
+    let many: Vec<Value> = (0..400).map(|i| json!({"id": format!("x{i}"), "role": "unknown", "area": {"box": [0, 0, 9, 9]}})).collect();
+    let mut s = paint(8, window);
+    begin(&mut s, json!({"request": "x"}));
+    assert!(fails(&mut s, "photo.annotate", json!({"elements": many})).contains("at most"));
+}
+
+#[test]
+fn a_bad_last_parameter_changes_nothing() {
+    let mut s = paint(8, window);
+    begin(&mut s, json!({"request": "x"}));
+    plan_and_apply(&mut s, json!([lift(0.4)]));
+    let before = s.active().unwrap().revision;
+    fails(&mut s, "photo.revise", json!({"changes": [{"operation": "lift", "strength": 0.5}], "said": 7}));
+    assert_eq!(s.active().unwrap().revision, before);
+}
+
+#[test]
+fn placed_originals_with_camera_data_are_named() {
+    let mut s = paint(8, window);
+    let mut bytes = b"\xff\xd8\xff\xe1\0\x20Exif\0\0MM\0*".to_vec();
+    bytes.extend([0; 32]);
+    s.edit("Place", |d, _| {
+        let o = magicpic_doc::SmartObject::new(
+            magicpic_doc::SmartSource::Embedded { file_name: "a.jpg".into(), bytes: std::sync::Arc::new(bytes) },
+            magicpic_geom::Affine::IDENTITY,
+            None,
+        );
+        d.layers.push(magicpic_doc::Layer::new("Lan", magicpic_doc::LayerContent::Smart(o)));
+        Ok(())
+    })
+    .unwrap();
+    let v = run(&mut s, "photo.cleanMetadata", json!({"remove": "location"}));
+    assert_eq!(v["embeddedOriginals"], json!(["Lan"]));
+    assert!(v["warning"].as_str().unwrap().contains("flat copy"));
 }

@@ -18,6 +18,8 @@ use crate::{AutomationError, files};
 const MAX_FOUND: usize = 5000;
 /// Most thumbnails kept between calls.
 const MAX_KEPT: usize = 240;
+/// Most bytes of thumbnails kept.
+const MAX_HELD: usize = 256 << 20;
 /// Most pictures in one selection.
 const MAX_CHOICES: usize = 2000;
 const MAX_WORDS: usize = 600;
@@ -73,12 +75,14 @@ impl Headless {
     /// measured facts. A file that can't be read is named with its error, not left out silently.
     pub fn photos_sheet(&mut self, p: &Sheet) -> Result<Value, AutomationError> {
         let chosen: Option<Vec<Choice>> = p.selection.as_deref().map(|path| self.read_selection(path)).transpose()?;
+        let mut more = false;
         let all: Vec<String> = match (&p.paths, &chosen) {
             (Some(_), Some(_)) => return Err(bad("pass `paths`, `dir` or `selection`, not several")),
             (Some(v), None) => v.clone(),
             (None, Some(c)) => c.iter().filter(|c| c.choice != "no").map(|c| c.path.clone()).collect(),
             (None, None) => {
-                let mut v = self.pictures_in(p.dir.as_deref())?;
+                let (mut v, cut) = self.pictures_in(p.dir.as_deref())?;
+                more = cut;
                 // By name: cameras number their files in the order they were taken.
                 v.sort();
                 v
@@ -121,6 +125,11 @@ impl Headless {
         }
         v["unread"] = json!(unread);
         v["total"] = json!(all.len());
+        if more {
+            v["warning"] = json!(format!(
+                "the folder holds more than {MAX_FOUND} files; only the newest were looked through. Use folders of fewer files, or name the pictures in `paths`"
+            ));
+        }
         v["nextOffset"] = json!((next < all.len()).then_some(next));
         v["advice"] = json!(
             "The numbers help to look, they don't choose. Open a picture with doc_open before you judge focus or a face, and say why in photos_select. A soft or dark picture may be the one the person cares about: keep it as a maybe and ask"
@@ -175,10 +184,20 @@ impl Headless {
         serde_json::from_value(v["pictures"].clone()).map_err(|e| bad(format!("`{path}`: {e}")))
     }
 
-    fn pictures_in(&self, dir: Option<&str>) -> Result<Vec<String>, AutomationError> {
+    /// The pictures directly in `dir`, and whether the folder held more than were looked through.
+    /// A name that is in several read roots is given by its whole path, or it would open the first
+    /// root's picture twice.
+    fn pictures_in(&self, dir: Option<&str>) -> Result<(Vec<String>, bool), AutomationError> {
         let v = self.list_files(dir.filter(|d| !d.is_empty()), MAX_FOUND)?;
         let entries = v["entries"].as_array().cloned().unwrap_or_default();
-        Ok(entries.iter().filter(|e| e["kind"] == "file").filter_map(|e| e["path"].as_str()).filter(|p| is_picture(p)).map(str::to_owned).collect())
+        let files = || entries.iter().filter(|e| e["kind"] == "file" && e["path"].as_str().is_some_and(is_picture));
+        let mut names = std::collections::HashMap::new();
+        files().for_each(|e| *names.entry(e["path"].as_str()).or_insert(0usize) += 1);
+        let path = |e: &Value| {
+            let twice = names.get(&e["path"].as_str()).is_some_and(|n| *n > 1);
+            e[if twice { "absolutePath" } else { "path" }].as_str().map(str::to_owned)
+        };
+        Ok((files().filter_map(path).collect(), v["truncated"] == true))
     }
 
     /// The picture at `path` reduced: its id, its file's size and the thumbnail.
@@ -191,7 +210,8 @@ impl Headless {
         let name = std::path::Path::new(path).file_name().and_then(|n| n.to_str()).unwrap_or(path);
         let doc = files::open_bytes_with_options(name, &bytes, &Default::default())?.document;
         let t = Arc::new(Thumb::of(&self.session, &doc, side)?);
-        if self.thumbs.len() >= MAX_KEPT {
+        let held: usize = self.thumbs.values().map(|t| t.bytes()).sum();
+        if self.thumbs.len() >= MAX_KEPT || held + t.bytes() > MAX_HELD {
             self.thumbs.clear();
         }
         self.thumbs.insert(key.clone(), t.clone());

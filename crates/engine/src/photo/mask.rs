@@ -30,6 +30,8 @@ const MAX_POINTS: usize = 512;
 const MAX_PIXELS: u64 = 160 << 20;
 /// Rows composited at a time, so memory stays bounded.
 const BAND: i32 = 256;
+/// Most parts one mask is worked out from, each the size of the picture.
+const MAX_PARTS: usize = 256;
 
 const SHAPES: &[&str] = &[
     "whole",
@@ -394,6 +396,8 @@ pub(crate) struct Ground<'a> {
     lightness: OnceCell<Vec<f32>>,
     /// The mask uses a place the program guessed (`subject`, `sky`).
     guessed: Cell<bool>,
+    /// Parts worked out so far: elements that name one another could ask for millions.
+    parts: Cell<usize>,
 }
 
 impl<'a> Ground<'a> {
@@ -402,7 +406,7 @@ impl<'a> Ground<'a> {
         if w == 0 || h == 0 || u64::from(w) * u64::from(h) > MAX_PIXELS {
             return Err(wrong(cmd, format!("a {w} x {h} canvas is outside what a mask can be worked out on")));
         }
-        Ok(Ground { s, doc, live, record, w: w as usize, h: h as usize, lightness: OnceCell::new(), guessed: Cell::new(false) })
+        Ok(Ground { s, doc, live, record, w: w as usize, h: h as usize, lightness: OnceCell::new(), guessed: Cell::new(false), parts: Cell::new(0) })
     }
 
     /// The picture's Lab values band by band: `f(first pixel index, values)`.
@@ -461,27 +465,22 @@ impl<'a> Ground<'a> {
         let mut out = vec![0.0f32; self.w * self.h];
         let segments: Vec<([f64; 2], [f64; 2])> =
             if points.len() == 1 { vec![(points[0], points[0])] } else { points.windows(2).map(|p| (p[0], p[1])).collect() };
-        for (a, b) in segments {
-            let span = |lo: f64, hi: f64, n: usize| ((lo - r - 1.0).max(0.0) as usize, ((hi + r + 2.0).max(0.0) as usize).min(n));
-            let ((x0, x1), (y0, y1)) = (span(a[0].min(b[0]), a[0].max(b[0]), self.w), span(a[1].min(b[1]), a[1].max(b[1]), self.h));
-            let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
-            let len = dx * dx + dy * dy;
-            for y in y0..y1 {
-                for x in x0..x1 {
-                    let (px, py) = (x as f64 + 0.5 - a[0], y as f64 + 0.5 - a[1]);
-                    let t = if len > 0.0 { ((px * dx + py * dy) / len).clamp(0.0, 1.0) } else { 0.0 };
-                    let d = (px - t * dx).hypot(py - t * dy);
-                    let o = &mut out[y * self.w + x];
-                    *o = o.max((r + 0.5 - d).clamp(0.0, 1.0) as f32);
-                }
+        // Row by row on every thread; a row only looks at the segments that reach it.
+        out.par_chunks_mut(self.w.max(1)).enumerate().for_each(|(y, row)| {
+            for (a, b) in &segments {
+                stroke_row(row, y, *a, *b, r);
             }
-        }
+        });
         out
     }
 
     pub fn eval(&self, cmd: &str, n: &Node, depth: usize) -> Result<Vec<f32>> {
         if depth > MAX_DEPTH {
             return Err(wrong(cmd, "an element's area refers to itself, or is nested too deep"));
+        }
+        self.parts.set(self.parts.get() + 1);
+        if self.parts.get() > MAX_PARTS {
+            return Err(wrong(cmd, format!("it is made of more than {MAX_PARTS} parts, counting those of the elements it names; draw it more simply")));
         }
         let (w, h) = (self.w, self.h);
         let px = |l: Length| f64::from(l.px(w, h));
@@ -619,6 +618,24 @@ impl<'a> Ground<'a> {
         let n = px.len().max(1) as f32;
         let sum = px.iter().fold([0.0f32; 3], |s, p| [s[0] + p[0], s[1] + p[1], s[2] + p[2]]);
         Ok(sum.map(|v| (v / n).clamp(0.0, 1.0)))
+    }
+}
+
+/// One row of a line of radius `r` from `a` to `b`.
+fn stroke_row(row: &mut [f32], y: usize, a: [f64; 2], b: [f64; 2], r: f64) {
+    let y = y as f64 + 0.5;
+    if y < a[1].min(b[1]) - r - 1.0 || y > a[1].max(b[1]) + r + 1.0 {
+        return;
+    }
+    let from = (a[0].min(b[0]) - r - 1.0).max(0.0) as usize;
+    let to = (a[0].max(b[0]) + r + 2.0).max(0.0) as usize;
+    let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+    let len = dx * dx + dy * dy;
+    for (x, o) in row.iter_mut().enumerate().take(to).skip(from) {
+        let (px, py) = (x as f64 + 0.5 - a[0], y - a[1]);
+        let t = if len > 0.0 { ((px * dx + py * dy) / len).clamp(0.0, 1.0) } else { 0.0 };
+        let d = (px - t * dx).hypot(py - t * dy);
+        *o = o.max((r + 0.5 - d).clamp(0.0, 1.0) as f32);
     }
 }
 
@@ -783,9 +800,11 @@ fn select(s: &mut Session, p: &Value) -> Result<Value> {
         if super::record::fraction_param(MASK, p)? { parse(MASK, &from_fractions(v, f64::from(doc.size.width), f64::from(doc.size.height)))? } else { node };
     let record = super::record::load(&doc)?;
     let (m, stats, warnings) = {
-        let g = Ground::new(MASK, s, &doc, &doc, record.as_ref())?;
+        // As every plan reads it: the picture without the plans' layers.
+        let under = record.as_ref().map_or_else(|| (*doc).clone(), |r| super::plan::without(&doc, &super::plan::ours(&doc, r)));
+        let g = Ground::new(MASK, s, &under, &doc, record.as_ref())?;
         let m = g.eval(MASK, &node, 0)?;
-        let shot = look::shot(MASK, &doc, None, look::MEASURE_SIDE)?;
+        let shot = look::shot(MASK, &under, None, look::MEASURE_SIDE)?;
         let (stats, warnings) = describe(MASK, &g, &m, &shot, target.as_deref())?;
         (m, stats, warnings)
     };

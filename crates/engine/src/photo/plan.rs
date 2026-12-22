@@ -267,6 +267,7 @@ fn state_of(l: &Layer) -> String {
     let mut h = blake3::Hasher::new();
     let content = match &l.content {
         LayerContent::Adjustment(a) => serde_json::to_string(a).unwrap_or_default(),
+        LayerContent::Smart(o) => format!("smart{}{}", o.filters_enabled, serde_json::to_string(&o.smart_filters).unwrap_or_default()),
         c => c.kind_name().to_string(),
     };
     h.update(content.as_bytes());
@@ -281,6 +282,23 @@ fn state_of(l: &Layer) -> String {
         hash_surface(&mut h, &m.surface);
     }
     h.finalize().to_hex().chars().take(16).collect()
+}
+
+/// Whether nothing about a layer changed. What lies in a group is compared layer by layer.
+fn same_layer(a: &Layer, b: &Layer) -> bool {
+    match (&a.content, &b.content) {
+        (LayerContent::Group(_), LayerContent::Group(_)) => {
+            let bare = |l: &Layer| {
+                let mut l = l.clone();
+                if let Some(c) = l.children_mut() {
+                    c.clear();
+                }
+                l
+            };
+            bare(a) == bare(b)
+        }
+        _ => a == b,
+    }
 }
 
 fn hash_surface(h: &mut blake3::Hasher, s: &magicpic_raster::Surface) {
@@ -302,6 +320,8 @@ pub(crate) fn state_word(p: &Plan, doc: &Document) -> &'static str {
     let there = expected.iter().filter(|m| layer_of(doc, m).is_some()).count();
     match (p.applied.is_empty(), there) {
         (true, _) => "planned",
+        // Nothing but a crop: the canvas tells.
+        (false, _) if expected.is_empty() && p.applied.iter().any(|a| !a.removed) && p.canvas != [doc.size.width, doc.size.height] => "gone",
         (false, n) if n == expected.len() => "applied",
         (false, 0) => "gone",
         _ => "partly",
@@ -510,6 +530,10 @@ enum Place {
 /// Run one operation on the active document and return the layers it made. `base` is the picture
 /// its mask reads, `m` the mask already worked out from it.
 fn run_operation(s: &mut Session, cmd: &str, op: &Operation, m: Option<&[f32]>, ours: &[LayerId], key: &str, place: Place) -> Result<Vec<MadeLayer>> {
+    let hidden = match &place {
+        Place::At(p) => hide_above(s, key, p)?,
+        Place::Top => Vec::new(),
+    };
     let before = doc_of(s)?;
     let known_ids = layer_ids(&before);
     let fail = |e: EngineError| bad(cmd, at(op, e));
@@ -531,12 +555,7 @@ fn run_operation(s: &mut Session, cmd: &str, op: &Operation, m: Option<&[f32]>, 
             run_step(s, key, "paint.remove", &Value::Object(p)).map_err(fail)?;
         }
         "filter" => {
-            run_step(s, key, "layer.stampVisible", &json!({})).map_err(fail)?;
-            run_step(s, key, "filter.convertForSmartFilters", &json!({})).map_err(fail)?;
-            let id = op.params.get("filter").and_then(Value::as_str).unwrap_or_default().to_string();
-            let mut p = op.params.as_object().cloned().unwrap_or_default();
-            p.remove("filter");
-            run_step(s, key, &id, &Value::Object(p)).map_err(fail)?;
+            filtered_copy(s, key, op).map_err(fail)?;
         }
         "commands" => {
             for step in &op.steps {
@@ -544,15 +563,17 @@ fn run_operation(s: &mut Session, cmd: &str, op: &Operation, m: Option<&[f32]>, 
             }
             // The picture's own layers must come out as they went in.
             let after = doc_of(s)?;
+            if (after.size, after.mode, after.depth) != (before.size, before.mode, before.depth) || after.icc_profile != before.icc_profile {
+                return Err(fail(EngineError::Other(
+                    "it changed the canvas, the mode or the colour profile of the whole document. Its steps may only add layers".into(),
+                )));
+            }
+            let order: Vec<LayerId> = layer_ids(&after).into_iter().filter(|id| known_ids.contains(id)).collect();
+            if order.len() == known_ids.len() && order != known_ids {
+                return Err(fail(EngineError::Other("it moved layers it did not make. Its steps may only add layers".into())));
+            }
             for (_, _, l) in before.walk() {
-                let same = after.layer(l.id).is_some_and(|n| {
-                    n.visible == l.visible
-                        && n.opacity == l.opacity
-                        && n.blend == l.blend
-                        && n.mask == l.mask
-                        && (l.children().is_some() || n.content == l.content)
-                });
-                if !same {
+                if !after.layer(l.id).is_some_and(|n| same_layer(l, n)) {
                     return Err(fail(EngineError::Other(format!(
                         "it changed the layer “{}”, which it did not make. Work on a new layer, so the original stays as it was",
                         l.name
@@ -594,27 +615,157 @@ fn run_operation(s: &mut Session, cmd: &str, op: &Operation, m: Option<&[f32]>, 
                 l.mask = Some(LayerMask { surface: surface.clone(), ..LayerMask::hide_all() });
             }
             if !keep_place && let Some(l) = take_layer(&mut doc.layers, *id) {
-                match index.as_mut().and_then(|p| p.split_last_mut()) {
-                    Some((last, up)) => {
-                        let list = if up.is_empty() { Some(&mut doc.layers) } else { doc.layer_at_mut(up).and_then(Layer::children_mut) };
-                        match list {
-                            Some(list) => list.insert((*last).min(list.len()), l),
-                            None => doc.layers.push(l),
-                        }
-                        *last += 1;
-                    }
-                    None => doc.layers.push(l),
+                insert_at(doc, index.as_deref().unwrap_or_default(), l);
+                if let Some(last) = index.as_mut().and_then(|p| p.last_mut()) {
+                    *last += 1;
                 }
             }
             *active = Some(*id);
             let l = doc.layer(*id).ok_or(EngineError::NoLayer(*id))?;
             out.push(MadeLayer { id: id.0, name: l.name.clone(), state: state_of(l) });
         }
+        show_again(doc, &hidden);
         // Making a filter layer or a repair uses the selection; the plan does not leave one.
         doc.selection = None;
         Ok(out)
     })?;
     Ok(layers)
+}
+
+/// Hide what is drawn over the position `place`, so a merged copy made there holds only what lies
+/// below it. Returns the layers that were visible.
+fn hide_above(s: &mut Session, key: &str, place: &[usize]) -> Result<Vec<LayerId>> {
+    joined(s, key, |doc, _| {
+        let mut hidden = Vec::new();
+        for depth in 0..place.len() {
+            let Some((up, from)) = place.get(..depth).zip(place.get(depth).copied()) else { break };
+            // The last step is the position itself; above it, the group the position is in.
+            let from = if depth + 1 == place.len() { from } else { from + 1 };
+            let list = if up.is_empty() { Some(&mut doc.layers) } else { doc.layer_at_mut(up).and_then(Layer::children_mut) };
+            for l in list.into_iter().flatten().skip(from).filter(|l| l.visible) {
+                l.visible = false;
+                hidden.push(l.id);
+            }
+        }
+        Ok(hidden)
+    })
+}
+
+fn show_again(doc: &mut Document, hidden: &[LayerId]) {
+    for id in hidden {
+        if let Some(l) = doc.layer_mut(*id) {
+            l.visible = true;
+        }
+    }
+}
+
+/// Make the layer of a filter operation: the visible picture merged, with the filter on it as a
+/// smart filter. It is the active layer afterwards.
+fn filtered_copy(s: &mut Session, key: &str, op: &Operation) -> Result<LayerId> {
+    // Not `layer.stampVisible`: that fills an empty layer of the person's if one is active.
+    let id = joined(s, key, |doc, active| {
+        let l = crate::stamp_cmds::stamp_layer(doc, op.layer_name())?;
+        let id = l.id;
+        doc.layers.push(l);
+        *active = Some(id);
+        Ok(id)
+    })?;
+    crate::stamp_cmds::select_only(s, id);
+    run_step(s, key, "filter.convertForSmartFilters", &json!({}))?;
+    let name = op.params.get("filter").and_then(Value::as_str).unwrap_or_default().to_string();
+    let mut p = op.params.as_object().cloned().unwrap_or_default();
+    p.remove("filter");
+    run_step(s, key, &name, &Value::Object(p))?;
+    s.active().and_then(|d| d.active_layer).ok_or_else(|| EngineError::Other("the filter left no layer".into()))
+}
+
+/// What lies below a layer, bottom to top.
+fn below(doc: &Document, id: LayerId) -> Vec<&Layer> {
+    doc.walk().into_iter().map(|(_, _, l)| l).take_while(|l| l.id != id).collect()
+}
+
+/// Filter operations are merged copies of what lies below them, so a change further down does not
+/// show through one: make those above a change again, with the mask, strength and place they have.
+/// `was` is the document before the change, `None` when everything changed; `again` are operations
+/// of plan `own` whose own settings changed. Returns the layers made again.
+#[allow(clippy::too_many_arguments)]
+fn renew_filters(
+    s: &mut Session,
+    key: &str,
+    r: &mut Record,
+    was: Option<&Document>,
+    own: &str,
+    again: &[String],
+    overwrite: bool,
+    warnings: &mut Vec<String>,
+) -> Result<Vec<LayerId>> {
+    let start = doc_of(s)?;
+    let mut dirty = was.is_none();
+    let mut made = Vec::new();
+    for (_, _, l) in start.walk() {
+        let found = r.plans.iter().enumerate().find_map(|(i, p)| {
+            let a = p.applied.iter().position(|a| !a.removed && a.layers.iter().any(|m| m.id == l.id.0))?;
+            Some((i, a, p.operation(&p.applied.get(a)?.operation)?.clone()))
+        });
+        let Some((i, a, op)) = found else { continue };
+        let copies = op.kind == "filter" || (op.kind == "commands" && op.steps.iter().any(|x| x.id == "layer.stampVisible"));
+        if !copies {
+            continue;
+        }
+        let asked = r.plans.get(i).is_some_and(|p| p.id == own) && again.contains(&op.id);
+        if !dirty
+            && !asked
+            && let Some(was) = was
+        {
+            // A layer this call made has nothing older below it.
+            if was.layer(l.id).is_none() {
+                continue;
+            }
+            let (then, now) = (below(was, l.id), below(&start, l.id));
+            if then.len() == now.len() && then.iter().zip(&now).all(|(a, b)| a.id == b.id && same_layer(a, b)) {
+                continue;
+            }
+        }
+        dirty = true;
+        let Some(m) = r.plans.get_mut(i).and_then(|p| p.applied.get_mut(a)).and_then(|a| a.layers.iter_mut().find(|m| m.id == l.id.0)) else { continue };
+        if op.kind != "filter" || (state_of(l) != m.state && !overwrite) {
+            let why = if op.kind == "filter" { "was changed by hand and stays as it is" } else { "is made of commands that merge layers" };
+            warnings.push(at(&op, format!("its layer “{}” {why}, so it still shows the picture below it from before this change", l.name)));
+            continue;
+        }
+        let Some(place) = doc_of(s)?.path_of(l.id) else { continue };
+        joined(s, key, |doc, active| {
+            take_layer(&mut doc.layers, l.id);
+            *active = None;
+            Ok(())
+        })?;
+        let hidden = hide_above(s, key, &place)?;
+        let id = filtered_copy(s, key, &op).map_err(|e| EngineError::Other(at(&op, e)))?;
+        m.state = joined(s, key, |doc, active| {
+            show_again(doc, &hidden);
+            let mut n = take_layer(&mut doc.layers, id).ok_or(EngineError::NoLayer(id))?;
+            // The same layer with new pixels: whoever refers to it still finds it.
+            (n.id, n.visible, n.opacity, n.fill_opacity, n.blend, n.clipped) = (l.id, l.visible, l.opacity, l.fill_opacity, l.blend, l.clipped);
+            (n.name, n.mask) = (l.name.clone(), l.mask.clone());
+            let state = state_of(&n);
+            insert_at(doc, &place, n);
+            doc.selection = None;
+            *active = Some(l.id);
+            Ok(state)
+        })?;
+        made.push(l.id);
+    }
+    Ok(made)
+}
+
+/// Put `l` at `place`, or on top when there is no such place any more.
+fn insert_at(doc: &mut Document, place: &[usize], l: Layer) {
+    let Some((last, up)) = place.split_last() else { return doc.layers.push(l) };
+    let list = if up.is_empty() { Some(&mut doc.layers) } else { doc.layer_at_mut(up).and_then(Layer::children_mut) };
+    match list {
+        Some(list) => list.insert((*last).min(list.len()), l),
+        None => doc.layers.push(l),
+    }
 }
 
 /// What running operations gave.
@@ -628,10 +779,14 @@ pub(crate) struct Ran {
 }
 
 /// Run `ops` on the active document of `s`. Their masks are in pixels of its canvas and read from
-/// `base`. On an error the document is part-way: the caller restores it.
+/// `base` without the layers of earlier plans, as photo.mask and photo.revise read them, so a mask
+/// that was looked at is the mask that is used. On an error the document is part-way: the caller restores it.
 fn run_operations(s: &mut Session, cmd: &str, ops: &[Operation], base: &Document, base_shot: &Shot, r: &Record, key: &str) -> Result<Ran> {
     let mut ran = Ran { applied: Vec::new(), notes: Vec::new(), warnings: Vec::new(), uncropped: None };
     let mut mine = ours(base, r);
+    let clean = (!mine.is_empty() && ops.iter().any(|o| o.mask.is_some())).then(|| without(base, &mine));
+    let clean_shot = clean.as_ref().map(|d| look::shot(cmd, d, None, look::MEASURE_SIDE)).transpose()?;
+    let (base, base_shot) = (clean.as_ref().unwrap_or(base), clean_shot.as_ref().unwrap_or(base_shot));
     let live = doc_of(s)?;
     // New adjustments would take the selection as their mask; ours come from the plan.
     let selection = live.selection.clone();
@@ -718,6 +873,40 @@ fn moved_with_canvas(applied: &mut [Applied], before: &Document, after: &Documen
         }
     }
 }
+
+/// The canvas changed from `before` to `after`: every plan follows, not only the one that cropped.
+fn follow_canvas(r: &mut Record, before: &Document, after: &Document) {
+    for p in r.plans.iter_mut().filter(|p| !p.applied.is_empty()) {
+        let there = matches!(state_word(p, before), "applied" | "partly");
+        moved_with_canvas(&mut p.applied, before, after);
+        if there {
+            p.canvas = [after.size.width, after.size.height];
+        }
+    }
+}
+
+/// Keep the present state of every plan that is in `doc`, so history finds its way back to it.
+fn keep_all(r: &mut Record, doc: &Document) {
+    for p in r.plans.iter_mut().filter(|p| !p.applied.is_empty()) {
+        if p.now().fits(doc).is_some() {
+            p.keep();
+        }
+    }
+}
+
+/// Remember the canvas `doc` is on now.
+fn add_canvas(r: &mut Record, doc: &Document, to_source: Map) {
+    let c = Canvas::of(doc, &ours(doc, r), to_source);
+    r.canvases.retain(|k| !((k.width, k.height) == (c.width, c.height) && k.to_source.same(&c.to_source)));
+    r.canvases.push(c);
+    // The first is the picture as it came.
+    while r.canvases.len() > MAX_CANVASES {
+        r.canvases.remove(1);
+    }
+}
+
+/// Most canvases that are remembered.
+const MAX_CANVASES: usize = 24;
 
 /// Put the layers of operations that share a `group` into one, when it holds at least two.
 fn group_layers(s: &mut Session, ops: &[Operation], applied: &[Applied], key: &str) -> Result<()> {
@@ -949,7 +1138,7 @@ fn pick<'a>(cmd: &str, r: &'a Record, p: &Value, fits: impl Fn(&Plan) -> bool, n
 }
 
 /// Refuse to act on a document that is not in the state the caller last saw.
-fn guard(s: &Session, cmd: &str, p: &Value) -> Result<()> {
+pub(crate) fn guard(s: &Session, cmd: &str, p: &Value) -> Result<()> {
     let st = s.active().ok_or(EngineError::NoDocument)?;
     if let Some(id) = opt::<u64>(cmd, p, "expectDocument")?
         && id != st.doc.id.0
@@ -1027,25 +1216,31 @@ fn apply(s: &mut Session, p: &Value) -> Result<Value> {
     let ops = on_canvas(&plan.operations, &back);
     let shot = look::shot(APPLY, &doc, None, look::MEASURE_SIDE)?;
     let key = format!("photo:{}:{}", plan.id, s.active().map_or(0, |d| d.revision));
+    // Keeping the record is part of the step: an edit nobody can revise is no edit of a plan.
     let ran = whole(s, |s| {
         let ran = run_operations(s, APPLY, &ops, &doc, &shot, &r, &key)?;
         name_step(s, &format!("Photographic Edit: {}", clip_text(&plan.name, 60)));
+        let now = doc_of(s)?;
+        if let Some(before) = &ran.uncropped {
+            follow_canvas(&mut r, before, &now);
+        }
+        if let Some(x) = r.plans.iter_mut().find(|x| x.id == plan.id) {
+            x.applied = ran.applied.clone();
+            x.canvas = [now.size.width, now.size.height];
+            x.versions.clear();
+        }
+        keep_all(&mut r, &now);
+        if let Some(crop) = ops.iter().find(|o| o.kind == "crop") {
+            add_canvas(&mut r, &now, map.after(&crop_map(&crop.params, doc.size.width, doc.size.height)));
+        }
+        r.outcome = None;
+        r.decide(
+            format!("Applied “{}”: {}", plan.name, plan.operations.iter().map(|o| o.purpose.as_str()).collect::<Vec<_>>().join("; ")),
+            plan.intention.clone(),
+        );
+        record::save(s, r)?;
         Ok(ran)
     })?;
-    if let Some(crop) = ops.iter().find(|o| o.kind == "crop") {
-        let now = doc_of(s)?.size;
-        r.canvases.push(Canvas { width: now.width, height: now.height, to_source: map.after(&crop_map(&crop.params, doc.size.width, doc.size.height)) });
-    }
-    let size = doc_of(s)?.size;
-    if let Some(x) = r.plans.iter_mut().find(|x| x.id == plan.id) {
-        x.applied = ran.applied.clone();
-        x.canvas = [size.width, size.height];
-        x.versions.clear();
-        x.keep();
-    }
-    r.outcome = None;
-    r.decide(format!("Applied “{}”: {}", plan.name, plan.operations.iter().map(|o| o.purpose.as_str()).collect::<Vec<_>>().join("; ")), plan.intention.clone());
-    record::save(s, r)?;
     let st = s.active().ok_or(EngineError::NoDocument)?;
     Ok(json!({
         "applied": plan.id,
@@ -1097,19 +1292,79 @@ fn merge(old: &mut Value, new: &Value) {
     }
 }
 
-/// Bring back the pixels a plan's crop hid, and with them the canvas it was made on.
-fn uncrop(s: &mut Session, key: &str, params: &Value, canvases: &[Canvas]) -> Result<()> {
+/// Bring back the pixels a plan's crop hid, and with them the canvas it was made on. Returns the
+/// map of that canvas.
+fn uncrop(s: &mut Session, key: &str, params: &Value, r: &Record) -> Result<Map> {
     let unknown = || bad(REVISE, "the crop can't be taken back here; use edit.undo, or image.revealAll and a new plan");
     if params.get("angle").and_then(Value::as_f64).unwrap_or(0.0).rem_euclid(360.0) != 0.0 {
         return Err(unknown());
     }
-    let cropped = doc_of(s)?.size;
-    let here = canvases.iter().rev().find(|k| (k.width, k.height) == (cropped.width, cropped.height)).ok_or_else(unknown)?.to_source;
+    let here = r.to_source(&*doc_of(s)?).ok_or_else(unknown)?;
     // The canvas from which this crop leads to the present one.
-    let was = canvases.iter().find(|k| k.to_source.after(&crop_map(params, k.width, k.height)).same(&here)).ok_or_else(unknown)?;
+    let was = r.canvases.iter().find(|k| k.to_source.after(&crop_map(params, k.width, k.height)).same(&here)).ok_or_else(unknown)?;
     run_step(s, key, "image.revealAll", &json!({}))?;
     let now = doc_of(s)?.size;
-    if (now.width, now.height) == (was.width, was.height) { Ok(()) } else { Err(unknown()) }
+    if (now.width, now.height) == (was.width, was.height) { Ok(was.to_source) } else { Err(unknown()) }
+}
+
+/// Masks made while the picture was cropped end at the crop: work them out again on the whole
+/// canvas, for every plan. `to_source` is the map of the present canvas.
+fn remask(s: &mut Session, key: &str, r: &mut Record, to_source: Map, warnings: &mut Vec<String>) -> Result<()> {
+    let back = to_source.inverse().ok_or_else(|| bad(REVISE, NOT_KNOWN))?;
+    let doc = doc_of(s)?;
+    let base = without(&doc, &ours(&doc, r));
+    let mut fresh: Vec<(LayerId, magicpic_raster::Surface)> = Vec::new();
+    for p in &r.plans {
+        for a in p.applied.iter().filter(|a| !a.removed) {
+            let Some(op) = p.operation(&a.operation).filter(|o| o.mask.is_some()) else { continue };
+            let op = op.on(&back);
+            let Some(v) = &op.mask else { continue };
+            for m in &a.layers {
+                let Some(l) = layer_of(&doc, m) else { continue };
+                if state_of(l) != m.state {
+                    warnings.push(at(&op, format!("its layer “{}” was changed by hand, so its mask still ends where the crop was", l.name)));
+                    continue;
+                }
+                let g = Ground::new(REVISE, s, &base, &doc, Some(r))?;
+                let w = g.eval(REVISE, &mask::parse(REVISE, v)?, 0).map_err(|e| bad(REVISE, at(&op, e)))?;
+                fresh.push((l.id, sel::mask_to_surface(&w, doc.bounds())));
+            }
+        }
+    }
+    joined(s, key, |d, _| {
+        for (id, surface) in fresh.drain(..) {
+            if let Some(m) = d.layer_mut(id).and_then(|l| l.mask.as_mut()) {
+                m.surface = surface;
+            }
+        }
+        Ok(())
+    })?;
+    moved_with_plans(r, &doc, &*doc_of(s)?);
+    Ok(())
+}
+
+/// Layers that were as the plans left them in `before` are so in `after`.
+fn moved_with_plans(r: &mut Record, before: &Document, after: &Document) {
+    for p in &mut r.plans {
+        moved_with_canvas(&mut p.applied, before, after);
+    }
+}
+
+/// Where a layer that comes back belongs: under the next operation of its plan that is there.
+fn place_back(doc: &Document, ops: &[Operation], applied: &[Applied], op: &Operation) -> Place {
+    if op.kind == "cleanup" {
+        return Place::Top;
+    }
+    let after = applied.iter().skip_while(|a| a.operation != op.id).skip(1).filter(|a| !a.removed);
+    for a in after {
+        let Some(next) = ops.iter().find(|o| o.id == a.operation && o.kind != "cleanup") else { continue };
+        let Some(path) = a.layers.iter().find_map(|m| doc.path_of(layer_of(doc, m)?.id)) else { continue };
+        return match path.first() {
+            Some(first) if next.group.is_none() || next.group != op.group => Place::At(vec![*first]),
+            _ => Place::At(path),
+        };
+    }
+    Place::Top
 }
 
 fn revise(s: &mut Session, p: &Value) -> Result<Value> {
@@ -1117,7 +1372,7 @@ fn revise(s: &mut Session, p: &Value) -> Result<Value> {
     guard(s, REVISE, p)?;
     let mut r = need(s, REVISE)?;
     let doc = target_doc(s)?;
-    let mut plan = pick(REVISE, &r, p, |x| !x.applied.is_empty(), "no plan is applied yet: photo.apply one first")?.clone();
+    let plan = pick(REVISE, &r, p, |x| !x.applied.is_empty(), "no plan is applied yet: photo.apply one first")?.clone();
     match state_word(&plan, &doc) {
         "planned" => return Err(bad(REVISE, format!("`{0}` is not applied. Change it with photo.plan {{\"from\":\"{0}\",\"operations\":[…]}}", plan.id))),
         "gone" => {
@@ -1129,7 +1384,14 @@ fn revise(s: &mut Session, p: &Value) -> Result<Value> {
         _ => {}
     }
     let mut changes: Vec<Revision> = opt(REVISE, p, "changes")?.unwrap_or_default();
-    let added = parse_operations(REVISE, p, "add", &doc)?.unwrap_or_default();
+    let mut added = parse_operations(REVISE, p, "add", &doc)?.unwrap_or_default();
+    // A repair goes under everything and a crop comes last, in whatever order they were given.
+    added.sort_by_key(|o| match o.kind.as_str() {
+        "cleanup" => 0,
+        "crop" => 2,
+        _ => 1,
+    });
+    let (said, because) = (opt::<String>(REVISE, p, "said")?, opt::<String>(REVISE, p, "because")?.unwrap_or_default());
     let overwrite = opt::<bool>(REVISE, p, "overwrite")?.unwrap_or(false);
     if let Some(k) = opt::<f32>(REVISE, p, "overall")? {
         if !(0.0..=1.0).contains(&k) {
@@ -1208,6 +1470,10 @@ fn revise(s: &mut Session, p: &Value) -> Result<Value> {
             }
         }
     }
+    let recrop = changes.iter().any(|c| ops.iter().any(|o| o.id == c.operation && o.kind == "crop"));
+    if recrop && (changes.len() > 1 || !added.is_empty()) {
+        return Err(bad(REVISE, "change the crop in a call of its own: places and masks in the other changes are on the canvas it is about to replace"));
+    }
     if ops.iter().any(|o| o.kind == "crop") && added.iter().any(|o| o.kind == "crop") {
         return Err(bad(REVISE, "the plan has a crop already: change its params"));
     }
@@ -1222,28 +1488,19 @@ fn revise(s: &mut Session, p: &Value) -> Result<Value> {
     let before_shot = look::shot(REVISE, &doc, None, look::MEASURE_SIDE)?;
     let base_shot = look::shot(REVISE, &base, None, look::MEASURE_SIDE)?;
     let key = format!("photo:{}:{}", plan.id, s.active().map_or(0, |d| d.revision));
-    let touched: Vec<LayerId> = changes
+    let mut touched: Vec<LayerId> = changes
         .iter()
         .filter_map(|c| plan.applied.iter().find(|a| a.operation == c.operation))
         .flat_map(|a| &a.layers)
         .filter_map(|m| layer_of(&doc, m))
         .map(|l| l.id)
         .collect();
-    let others = |d: &Document| -> Vec<(LayerId, String, bool)> {
-        d.walk()
-            .into_iter()
-            .filter(|(_, _, l)| !touched.contains(&l.id) && l.children().is_none())
-            .filter(|(_, _, l)| doc.layer(l.id).is_some())
-            .map(|(_, _, l)| (l.id, state_of(l), l.visible))
-            .collect()
-    };
-    let recrop = changes.iter().find(|c| ops.iter().any(|o| o.id == c.operation && o.kind == "crop")).is_some();
-    let kept = if recrop { Vec::new() } else { others(&doc) };
     let mut applied = plan.applied.clone();
     let mut done: Vec<Value> = Vec::new();
     let mut warnings: Vec<String> = Vec::new();
-    let mut canvas: Option<Canvas> = None;
-    whole(s, |s| {
+    let which = r.plans.iter().position(|x| x.id == plan.id).ok_or_else(|| bad(REVISE, "internal: plan lost"))?;
+    let change = whole(s, |s| {
+        let mut again: Vec<String> = Vec::new();
         let selection = doc.selection.clone();
         if selection.is_some() {
             joined(s, &key, |d, _| {
@@ -1256,27 +1513,30 @@ fn revise(s: &mut Session, p: &Value) -> Result<Value> {
             let a = applied.iter_mut().find(|a| a.operation == c.operation).ok_or_else(|| bad(REVISE, "internal: operation lost"))?;
             if op.kind == "crop" {
                 let was = plan.operation(&c.operation).ok_or_else(|| bad(REVISE, "internal: operation lost"))?;
-                let before = doc_of(s)?;
-                if !a.removed {
-                    uncrop(s, &key, &was.params, &r.canvases)?;
-                }
+                let there = !a.removed;
                 a.removed = c.remove;
-                if !c.remove {
-                    let on = doc_of(s)?.size;
-                    let from = r
-                        .canvases
-                        .iter()
-                        .rev()
-                        .find(|k| (k.width, k.height) == (on.width, on.height))
-                        .map(|k| k.to_source)
-                        .ok_or_else(|| bad(REVISE, NOT_KNOWN))?;
-                    run_operation(s, REVISE, op, None, &mine, &key, Place::Top)?;
-                    let now = doc_of(s)?.size;
-                    canvas = Some(Canvas { width: now.width, height: now.height, to_source: from.after(&crop_map(&op.params, on.width, on.height)) });
+                if let Some(x) = r.plans.get_mut(which) {
+                    (x.applied, x.operations) = (applied.clone(), on_canvas(&ops, &map));
                 }
-                moved_with_canvas(&mut applied, &before, &*doc_of(s)?);
-                done.push(json!({"operation": op.id, "now": if c.remove { "removed" } else { "changed" }}));
-                continue;
+                let mut from = map;
+                if there {
+                    let before = doc_of(s)?;
+                    from = uncrop(s, &key, &was.params, &r)?;
+                    follow_canvas(&mut r, &before, &*doc_of(s)?);
+                    remask(s, &key, &mut r, from, &mut warnings)?;
+                    renew_filters(s, &key, &mut r, None, &plan.id, &[], overwrite, &mut warnings)?;
+                }
+                if !c.remove {
+                    let on = doc_of(s)?;
+                    run_operation(s, REVISE, op, None, &mine, &key, Place::Top)?;
+                    let now = doc_of(s)?;
+                    follow_canvas(&mut r, &on, &now);
+                    add_canvas(&mut r, &now, from.after(&crop_map(&op.params, on.size.width, on.size.height)));
+                }
+                applied = r.plans.get(which).map(|x| x.applied.clone()).unwrap_or_default();
+                done.push(json!({"operation": op.id, "now": if c.remove { "removed" } else if there { "changed" } else { "restored" }}));
+                // The only change of this call.
+                break;
             }
             let work = |s: &mut Session, warnings: &mut Vec<String>| -> Result<Option<Vec<f32>>> {
                 let Some(v) = &op.mask else { return Ok(None) };
@@ -1291,7 +1551,8 @@ fn revise(s: &mut Session, p: &Value) -> Result<Value> {
             };
             if a.removed {
                 let m = work(s, &mut warnings)?;
-                a.layers = run_operation(s, REVISE, op, m.as_deref(), &mine, &key, Place::Top)?;
+                let place = place_back(&*doc_of(s)?, &ops, &plan.applied, op);
+                a.layers = run_operation(s, REVISE, op, m.as_deref(), &mine, &key, place)?;
                 a.removed = false;
                 done.push(json!({"operation": op.id, "now": "restored"}));
                 continue;
@@ -1319,9 +1580,13 @@ fn revise(s: &mut Session, p: &Value) -> Result<Value> {
             let Some(first) = ids.first().copied() else {
                 return Err(bad(REVISE, format!("`{}`: its layer is gone; add the change as a new operation", op.id)));
             };
-            let rebuild = c.params.is_some() && !op.is_adjustment();
+            if c.params.is_some() && op.kind == "filter" {
+                // Made again below, once everything under it is in place.
+                again.push(op.id.clone());
+            }
+            let rebuild = c.params.is_some() && !op.is_adjustment() && op.kind != "filter";
             if rebuild {
-                // A filter or repair is made again in the same place.
+                // A repair or a layer of commands is made again in the same place.
                 let place = doc_of(s)?.path_of(first).unwrap_or_default();
                 joined(s, &key, |d, _| {
                     for id in &ids {
@@ -1332,7 +1597,7 @@ fn revise(s: &mut Session, p: &Value) -> Result<Value> {
                 let m = work(s, &mut warnings)?;
                 a.layers = run_operation(s, REVISE, op, m.as_deref(), &mine, &key, Place::At(place))?;
             } else {
-                if c.params.is_some() {
+                if c.params.is_some() && op.is_adjustment() {
                     let mut v = op.params.clone();
                     v["layer"] = json!(first.0);
                     run_step(s, &key, "layer.setAdjustment", &v).map_err(|e| bad(REVISE, at(op, e)))?;
@@ -1357,75 +1622,82 @@ fn revise(s: &mut Session, p: &Value) -> Result<Value> {
             }
             done.push(json!({"operation": op.id, "now": "changed", "opacity": measure::round(op.opacity, 2)}));
         }
-        for op in &added {
-            let m = match &op.mask {
-                None => None,
-                Some(v) => {
-                    let g = Ground::new(REVISE, s, &base, &doc, Some(&r))?;
-                    let m = g.eval(REVISE, &mask::parse(REVISE, v)?, 0).map_err(|e| bad(REVISE, at(op, e)))?;
-                    let (_, w) = mask::describe(REVISE, &g, &m, &base_shot, op.target.as_deref())?;
-                    warnings.extend(w.into_iter().map(|w| at(op, w)));
-                    Some(m)
-                }
-            };
-            let before = doc_of(s)?;
-            let from = before.size;
-            let layers = run_operation(s, REVISE, op, m.as_deref(), &mine, &key, Place::Top)?;
-            if op.kind == "crop" {
-                let now = doc_of(s)?.size;
-                moved_with_canvas(&mut applied, &before, &*doc_of(s)?);
-                canvas = Some(Canvas { width: now.width, height: now.height, to_source: map.after(&crop_map(&op.params, from.width, from.height)) });
+        let crops = added.iter().any(|o| o.kind == "crop");
+        if !recrop {
+            let all: Vec<Operation> = ops.iter().chain(&added).cloned().collect();
+            if let Some(x) = r.plans.get_mut(which) {
+                (x.applied, x.operations) = (applied, on_canvas(&all, &map));
             }
-            applied.push(Applied { operation: op.id.clone(), layers, removed: false });
-            done.push(json!({"operation": op.id, "now": "added"}));
-        }
-        if let Some(x) = selection
-            && !recrop
-            && canvas.is_none()
-        {
-            joined(s, &key, |d, _| {
-                d.selection = Some(x);
-                Ok(())
-            })?;
-        }
-        // The promise of a revision: nothing else moved.
-        if !recrop && canvas.is_none() && others(&*doc_of(s)?) != kept {
-            return Err(bad(REVISE, "a layer that was not to be changed did change"));
+            // Repairs go below everything, so the filters above are made again between the two.
+            let (under, over) = added.split_at(added.partition_point(|o| o.kind == "cleanup"));
+            for op in under.iter().map(Some).chain([None]).chain(over.iter().map(Some)) {
+                let Some(op) = op else {
+                    touched.extend(renew_filters(s, &key, &mut r, Some(&doc), &plan.id, &again, overwrite, &mut warnings)?);
+                    continue;
+                };
+                let m = match &op.mask {
+                    None => None,
+                    Some(v) => {
+                        let g = Ground::new(REVISE, s, &base, &doc, Some(&r))?;
+                        let m = g.eval(REVISE, &mask::parse(REVISE, v)?, 0).map_err(|e| bad(REVISE, at(op, e)))?;
+                        let (_, w) = mask::describe(REVISE, &g, &m, &base_shot, op.target.as_deref())?;
+                        warnings.extend(w.into_iter().map(|w| at(op, w)));
+                        Some(m)
+                    }
+                };
+                let before = doc_of(s)?;
+                let layers = run_operation(s, REVISE, op, m.as_deref(), &mine, &key, Place::Top)?;
+                if let Some(x) = r.plans.get_mut(which) {
+                    x.applied.push(Applied { operation: op.id.clone(), layers, removed: false });
+                }
+                if op.kind == "crop" {
+                    let now = doc_of(s)?;
+                    follow_canvas(&mut r, &before, &now);
+                    add_canvas(&mut r, &now, map.after(&crop_map(&op.params, before.size.width, before.size.height)));
+                }
+                done.push(json!({"operation": op.id, "now": "added"}));
+            }
+            if let Some(x) = selection
+                && !crops
+            {
+                joined(s, &key, |d, _| {
+                    d.selection = Some(x);
+                    Ok(())
+                })?;
+            }
+            // The promise of a revision: nothing else moved.
+            let now = doc_of(s)?;
+            let kept = |l: &Layer| l.children().is_some() || touched.contains(&l.id) || now.layer(l.id).is_some_and(|n| same_layer(l, n));
+            if !crops && let Some((_, _, l)) = doc.walk().into_iter().find(|(_, _, l)| !kept(l)) {
+                return Err(bad(REVISE, format!("the layer “{}”, which was not to be changed, did change", l.name)));
+            }
         }
         name_step(s, "Revise Photographic Edit");
-        Ok(())
+        let after = doc_of(s)?;
+        let change = if after.size == doc.size {
+            Some(super::review::change_json(&super::review::change_of(&before_shot, &look::shot(REVISE, &after, None, look::MEASURE_SIDE)?, None)?))
+        } else {
+            None
+        };
+        if let Some(w) = &said {
+            r.brief.said.push(record::Said { words: clip_text(w, 2000), understood: clip_text(&because, 2000) });
+            r.brief.version += 1;
+        }
+        let version = r.brief.version;
+        if let Some(x) = r.plans.get_mut(which) {
+            x.brief = version;
+            x.canvas = [after.size.width, after.size.height];
+        }
+        keep_all(&mut r, &after);
+        let words: Vec<String> =
+            done.iter().map(|d| format!("{} {}", d["now"].as_str().unwrap_or("changed"), d["operation"].as_str().unwrap_or_default())).collect();
+        r.decide(format!("Revised “{}”: {}", plan.name, words.join(", ")), because);
+        r.outcome = None;
+        record::save(s, r)?;
+        Ok(change)
     })?;
     let ids: Vec<String> = changes.iter().map(|c| c.operation.clone()).chain(added.iter().map(|o| o.id.clone())).collect();
     let untouched: Vec<String> = plan.operations.iter().map(|o| o.id.clone()).filter(|id| !ids.contains(id)).collect();
-    ops.extend(added);
-    plan.operations = on_canvas(&ops, &map);
-    plan.applied = applied;
-    plan.brief = r.brief.version;
-    let after = doc_of(s)?;
-    let change = if after.size == doc.size {
-        Some(super::review::change_json(&super::review::change_of(&before_shot, &look::shot(REVISE, &after, None, look::MEASURE_SIDE)?, None)?))
-    } else {
-        None
-    };
-    if let Some(c) = canvas {
-        r.canvases.push(c);
-    }
-    plan.canvas = [after.size.width, after.size.height];
-    plan.keep();
-    let (said, because) = (opt::<String>(REVISE, p, "said")?, opt::<String>(REVISE, p, "because")?.unwrap_or_default());
-    if let Some(w) = said {
-        r.brief.said.push(record::Said { words: clip_text(&w, 2000), understood: clip_text(&because, 2000) });
-        r.brief.version += 1;
-        plan.brief = r.brief.version;
-    }
-    let words: Vec<String> =
-        done.iter().map(|d| format!("{} {}", d["now"].as_str().unwrap_or("changed"), d["operation"].as_str().unwrap_or_default())).collect();
-    r.decide(format!("Revised “{}”: {}", plan.name, words.join(", ")), because);
-    r.outcome = None;
-    if let Some(x) = r.plans.iter_mut().find(|x| x.id == plan.id) {
-        *x = plan.clone();
-    }
-    record::save(s, r)?;
     let st = s.active().ok_or(EngineError::NoDocument)?;
     Ok(json!({
         "revised": plan.id, "changes": done, "untouched": untouched, "change": change, "warnings": warnings,
@@ -1507,7 +1779,7 @@ fn explore(s: &mut Session, p: &Value) -> Result<Value> {
     r.directions = given;
     record::save(s, r)?;
     let picture = look::fingerprint(s)?;
-    super::review::note_look(s, &picture, "directions", None);
+    super::review::note_look(s, &picture, "directions", region);
     let st = s.active().ok_or(EngineError::NoDocument)?;
     let mut v = json!({
         "shows": "1 is the picture as it is; the directions follow in order, numbered",
