@@ -74,11 +74,31 @@ fn bad_expressions_are_refused() {
     }
     let many = json!({"any": vec![json!({"whole": true}); 100]});
     for v in [
-        json!(null), json!([]), json!({}), json!({"box": [1, 2, 3]}), json!({"box": [0, 0, -1, 5]}), json!({"box": [0, 0, 1, 1], "ellipse": [0, 0, 1, 1]}),
-        json!({"box": [0, 0, 1, 1], "fether": 3}), json!({"box": [0, 0, 1, 1], "feather": -3}), json!({"box": [0, 0, 1, 1], "feather": "200%"}),
-        json!({"box": [0, 0, 1e30, 1]}), json!({"light": [60, 10]}), json!({"light": [0, 300]}), json!({"color": "red"}), json!({"color": "#ggg000"}), json!({"color": "#đđ"}),
-        json!({"gradient": {"from": [1, 1], "to": [1, 1]}}), json!({"whole": false}), json!({"subtract": [{"whole": true}]}), json!({"polygon": [[0, 0], [1, 1]]}),
-        json!({"stroke": {"points": [], "size": 3}}), json!({"element": ""}), json!({"layerMask": -4}), json!({"whole": true, "density": 3}), deep, many,
+        json!(null),
+        json!([]),
+        json!({}),
+        json!({"box": [1, 2, 3]}),
+        json!({"box": [0, 0, -1, 5]}),
+        json!({"box": [0, 0, 1, 1], "ellipse": [0, 0, 1, 1]}),
+        json!({"box": [0, 0, 1, 1], "fether": 3}),
+        json!({"box": [0, 0, 1, 1], "feather": -3}),
+        json!({"box": [0, 0, 1, 1], "feather": "200%"}),
+        json!({"box": [0, 0, 1e30, 1]}),
+        json!({"light": [60, 10]}),
+        json!({"light": [0, 300]}),
+        json!({"color": "red"}),
+        json!({"color": "#ggg000"}),
+        json!({"color": "#đđ"}),
+        json!({"gradient": {"from": [1, 1], "to": [1, 1]}}),
+        json!({"whole": false}),
+        json!({"subtract": [{"whole": true}]}),
+        json!({"polygon": [[0, 0], [1, 1]]}),
+        json!({"stroke": {"points": [], "size": 3}}),
+        json!({"element": ""}),
+        json!({"layerMask": -4}),
+        json!({"whole": true, "density": 3}),
+        deep,
+        many,
     ] {
         assert!(check("t", &v).is_err(), "{v}");
     }

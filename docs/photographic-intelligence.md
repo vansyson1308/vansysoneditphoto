@@ -140,8 +140,8 @@ and something to consider. What the person accepted in `photo.begin` (`accept: [
 reported as `accepted`, not as a fault. `couldGo` names operations whose removal would hardly
 show.
 
-Some thresholds are published units (ΔE2000, L*); others were set by looking at photographs and
-are marked so in `crates/engine/src/photo/review.rs`. A finding can be wrong. An empty list does
+Differences are given in published units (ΔE2000, L*). How much is too much was judged by looking
+at photographs; `crates/engine/src/photo/review.rs` says how. A finding can be wrong. An empty list does
 not make a good picture.
 
 `photo.finish` with `delivered` is refused when no picture of the final state was delivered to the
@@ -161,6 +161,45 @@ Nothing leaves the machine through these commands. No thumbnails are written to 
 stored or compared (the detector gives a box and a score), and the taste profile lives in the
 session's memory unless the person exports it. What an MCP client does with the pictures it asked
 for is up to that client: a cloud model sees them.
+
+## Runs with real photographs
+
+The tests use painted pictures and written observations, because a test can't see. These runs were
+made by hand over MCP (`magicpic-cli mcp`, 22 December 2026): an agent that can see images was
+the viewer, and looked at every picture named here. That is one viewer's judgement on a few
+photographs, not evidence that people prefer the results; for that see
+[`photographic-intelligence-evaluation.md`](photographic-intelligence-evaluation.md). The
+photographs are samples of the scikit-image project, about 0.3 megapixels each.
+
+**A cup of coffee, "Làm ảnh này đẹp lên giúp mình" (make this beautiful for me).** The orange
+wood was as loud as the red cup. The plan calmed the wood, darkened its far corner and opened the
+coffee's surface: three adjustment layers, each with its own mask. On looking again the wood had gone
+grey and the coffee a little yellow, which no number had said. `photo.revise` took those two to
+55 % and 80 %. The person got a `.pcraft` with the untouched photograph below, and a JPEG that was
+opened again and compared.
+
+**A rocket at dusk, "make this beautiful".** `photo.explore` compared the photograph with an
+obvious edit: open shadows, stronger colour. The review reported that the darkness that was to be
+kept had been opened, that the colours had moved and that the picture was far from the original;
+to the eye, dusk had become afternoon. It was finished with `noEdit` and a sentence why.
+
+**A tower above a lake, three directions.** Quiet haze, the tower's craft, and black and white
+gave three visibly different pictures of one photograph, all three non-destructive.
+
+**A portrait.** Used for looking, framing and masks only; the person in it was not retouched.
+
+What these runs changed in the program:
+
+- The glow of a box-shaped mask on the plain sky was plain to see and not reported. The detector
+  was rewritten, and fourteen kinds of edit on six photographs were compared to set its limit.
+- A soft curve on a face was called smoothed skin, black and white was called far from the
+  original, and JPEG noise was called a wrong profile. All three were false alarms.
+- `{"sky": true}` took in the lake, and `{"subject": true}` left out a helmet. Both now say that
+  they are guesses.
+
+## Speed
+
+PERF_HERE
 
 ## Structure
 

@@ -2,8 +2,9 @@
 use super::{Arc, Backend, BatchParams, DocIndex, ListParams, MagicpicMcp, McpError, Parameters, RunParams, ServerHandler, Value, json, photo};
 use rmcp::RoleServer;
 use rmcp::model::{
-    CallToolRequestParams, CallToolResponse, GetPromptRequestParams, GetPromptResponse, Implementation, ListPromptsResult, ListResourcesResult, ListToolsResult, PaginatedRequestParams, ReadResourceRequestParams,
-    ReadResourceResponse, ReadResourceResult, ServerCapabilities, ServerConfig, Tool, ToolAnnotations,
+    CallToolRequestParams, CallToolResponse, GetPromptRequestParams, GetPromptResponse, Implementation, ListPromptsResult, ListResourcesResult,
+    ListToolsResult, PaginatedRequestParams, ReadResourceRequestParams, ReadResourceResponse, ReadResourceResult, ServerCapabilities, ServerConfig, Tool,
+    ToolAnnotations,
 };
 use rmcp::service::RequestContext;
 
@@ -31,7 +32,8 @@ fn annotated(mut tool: Tool) -> Tool {
     );
     // Changes state without discarding anything: the scoped exports refuse to overwrite a file,
     // and switching the active document edits nothing.
-    let additive = matches!(tool.name.as_ref(), "doc_new" | "doc_open" | "doc_place" | "doc_select" | "doc_export_layers" | "doc_export_data_sets" | "photos_select");
+    let additive =
+        matches!(tool.name.as_ref(), "doc_new" | "doc_open" | "doc_place" | "doc_select" | "doc_export_layers" | "doc_export_data_sets" | "photos_select");
     let idempotent = read || tool.name == "doc_select";
     tool.title = Some(title.clone());
     tool.annotations = Some(ToolAnnotations::from_raw(Some(title), Some(read), Some(!read && !additive), Some(idempotent), Some(false)));
@@ -90,7 +92,8 @@ impl ServerHandler for MagicpicMcp {
             json!({"uri":COMMANDS, "name":"commands", "title":"Command catalog", "mimeType":"application/json", "description":"Live command_list including enabled state."}),
         ];
         resources.extend(photo::resources());
-        serde_json::from_value(json!({"resultType":"complete", "ttlMs":600000, "cacheScope":"private", "resources":resources})).map_err(|e| McpError::internal_error(e.to_string(), None))
+        serde_json::from_value(json!({"resultType":"complete", "ttlMs":600000, "cacheScope":"private", "resources":resources}))
+            .map_err(|e| McpError::internal_error(e.to_string(), None))
     }
 
     async fn read_resource(&self, request: ReadResourceRequestParams, _: RequestContext<RoleServer>) -> Result<ReadResourceResponse, McpError> {

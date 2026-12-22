@@ -86,16 +86,32 @@ fn ideas(canvas: [f64; 2], subject: Edges, looking: &str, aspects: &[(String, f6
         add("closer", "The subject fills the frame; the surroundings stop competing.".into(), placed(canvas, *a, around(1.45), c, side, 0.5));
         add("room", "The subject keeps its place in its surroundings, with the edges calmer.".into(), placed(canvas, *a, around(2.4), c, side, 0.5));
         if looking == "left" || looking == "right" {
-            add("looking-room", format!("Space on the {looking}, where the subject looks; the picture gets somewhere to go."), placed(canvas, *a, around(2.0), c, if looking == "left" { 0.7 } else { 0.3 }, 0.48));
+            add(
+                "looking-room",
+                format!("Space on the {looking}, where the subject looks; the picture gets somewhere to go."),
+                placed(canvas, *a, around(2.0), c, if looking == "left" { 0.7 } else { 0.3 }, 0.48),
+            );
         } else {
-            add("left-third", "The subject left of the middle; the right side becomes part of the story.".into(), placed(canvas, *a, around(2.1), c, 0.34, 0.5));
-            add("right-third", "The subject right of the middle; the left side becomes part of the story.".into(), placed(canvas, *a, around(2.1), c, 0.66, 0.5));
+            add(
+                "left-third",
+                "The subject left of the middle; the right side becomes part of the story.".into(),
+                placed(canvas, *a, around(2.1), c, 0.34, 0.5),
+            );
+            add(
+                "right-third",
+                "The subject right of the middle; the left side becomes part of the story.".into(),
+                placed(canvas, *a, around(2.1), c, 0.66, 0.5),
+            );
         }
         // Headroom: the top edge a tenth of the subject above it.
         let h = around(1.9).min(canvas[1]);
         let top = (subject[1] - h * 0.08).max(0.0);
         add("less-headroom", "Less empty space above; the subject stands higher and closer.".into(), placed(canvas, *a, h, [c[0], top], side, 0.0));
-        add("largest", format!("The largest frame of this shape, kept around the subject: only what {name} needs is given up."), placed(canvas, *a, f64::INFINITY, c, side, 0.5));
+        add(
+            "largest",
+            format!("The largest frame of this shape, kept around the subject: only what {name} needs is given up."),
+            placed(canvas, *a, f64::INFINITY, c, side, 0.5),
+        );
     }
     out
 }
@@ -135,7 +151,11 @@ fn frames(s: &mut Session, p: &Value) -> Result<Value> {
     }
     let mut aspects = Vec::new();
     for n in names {
-        let a = if n == "original" { canvas[0] / canvas[1] } else { f64::from(Aspect::parse(&n).ok_or_else(|| bad(FRAMES, format!("`{n}` is not an aspect ratio such as \"4:5\"")))?.0) };
+        let a = if n == "original" {
+            canvas[0] / canvas[1]
+        } else {
+            f64::from(Aspect::parse(&n).ok_or_else(|| bad(FRAMES, format!("`{n}` is not an aspect ratio such as \"4:5\"")))?.0)
+        };
         aspects.push((n, a));
     }
     let count = super::number(FRAMES, p, "count", 5.0, 1.0, 8.0)? as usize;

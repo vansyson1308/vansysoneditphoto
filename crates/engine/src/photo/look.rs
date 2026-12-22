@@ -5,6 +5,7 @@
 use magicpic_algo::photo::{self as measure, Photo, round};
 use magicpic_algo::seeing::Frame;
 use magicpic_doc::Document;
+use rayon::prelude::*;
 use serde_json::{Value, json};
 
 use super::{bad, known, number, opt, spec};
@@ -37,6 +38,9 @@ pub(crate) fn unmeasurable(e: measure::PhotoError) -> EngineError {
     EngineError::Other(format!("can't measure this picture: {e}"))
 }
 
+/// Pixels one thread converts at a time.
+const LAB_CHUNK: usize = 1 << 14;
+
 /// RGBA composite values of `doc` → Lab D50 (L 0..100, a and b −128..127) with alpha, through
 /// the document's own profile.
 pub(crate) fn to_lab(doc: &Document, px: &[[f32; 4]]) -> Result<Vec<[f32; 4]>> {
@@ -44,13 +48,15 @@ pub(crate) fn to_lab(doc: &Document, px: &[[f32; 4]]) -> Result<Vec<[f32; 4]>> {
     let t = magicpic_cms::cached(&src, magicpic_cms::Builtin::LabD50.profile(), magicpic_cms::TransformOptions::default())
         .map_err(|e| EngineError::Other(format!("colour management: {e}")))?;
     let clean = |v: f32| if v.is_finite() { v.clamp(0.0, 1.0) } else { 0.0 };
-    let input: Vec<[f32; 4]> = px.iter().map(|p| [clean(p[0]), clean(p[1]), clean(p[2]), clean(p[3])]).collect();
+    let input: Vec<[f32; 4]> = px.par_iter().map(|p| [clean(p[0]), clean(p[1]), clean(p[2]), clean(p[3])]).collect();
     let mut out = vec![[0.0f32; 4]; px.len()];
-    t.convert_f32(input.as_flattened(), 4, out.as_flattened_mut(), 4, true);
-    // ICC v4 encodes Lab as 0..1.
-    for p in &mut out {
-        *p = [p[0] * 100.0, p[1] * 255.0 - 128.0, p[2] * 255.0 - 128.0, p[3]];
-    }
+    out.par_chunks_mut(LAB_CHUNK).zip(input.par_chunks(LAB_CHUNK)).for_each(|(out, input)| {
+        t.convert_f32(input.as_flattened(), 4, out.as_flattened_mut(), 4, true);
+        // ICC v4 encodes Lab as 0..1.
+        for p in out {
+            *p = [p[0] * 100.0, p[1] * 255.0 - 128.0, p[2] * 255.0 - 128.0, p[3]];
+        }
+    });
     Ok(out)
 }
 
@@ -396,7 +402,8 @@ fn measured(s: &mut Session, p: &Value) -> Result<Value> {
     if wants("faces") {
         out.insert("faces".into(), faces_json(&shot, origin, size));
     }
-    let (t, l, c) = (measure::tones(&photo).map_err(unmeasurable)?, measure::light(&photo).map_err(unmeasurable)?, measure::color_stats(&photo).map_err(unmeasurable)?);
+    let (t, l, c) =
+        (measure::tones(&photo).map_err(unmeasurable)?, measure::light(&photo).map_err(unmeasurable)?, measure::color_stats(&photo).map_err(unmeasurable)?);
     out.insert("readings".into(), json!(readings(&t, &l, &c)));
     out.insert("document".into(), super::record::here(st));
     Ok(Value::Object(out))

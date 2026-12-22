@@ -5,9 +5,9 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use magicpic_engine::jobs::{JobEvent, JobId, JobOutcome, Started};
+use magicpic_engine::photo::private::Remove;
 use magicpic_engine::{Session, command_specs, file_cmds};
 use magicpic_format::PcraftWriter;
-use magicpic_engine::photo::private::Remove;
 use magicpic_io::ExportOptions;
 use serde_json::{Value, json};
 
@@ -368,10 +368,13 @@ impl Headless {
         let i = self.doc_index(index)?;
         let (stored_path, doc) = {
             let state = &self.session.documents()[i];
-            (state.path.clone(), match remove {
-                None => state.doc.clone(),
-                Some(what) => std::sync::Arc::new(magicpic_engine::photo::private::cleaned(&state.doc, what)),
-            })
+            (
+                state.path.clone(),
+                match remove {
+                    None => state.doc.clone(),
+                    Some(what) => std::sync::Arc::new(magicpic_engine::photo::private::cleaned(&state.doc, what)),
+                },
+            )
         };
         if remove.is_some() && path.is_none() {
             return Err(AutomationError::BadRequest("a copy without its metadata needs a `path` of its own".into()));

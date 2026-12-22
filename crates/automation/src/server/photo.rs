@@ -100,8 +100,7 @@ fn prompt(name: &str, title: &str, description: &str, arguments: &[(&str, &str, 
 }
 
 pub(super) fn prompts() -> ListPromptsResult {
-    let mut r = ListPromptsResult::default();
-    r.prompts = vec![
+    ListPromptsResult::with_all_items(vec![
         prompt(
             "develop_photo",
             "Make this photo beautiful",
@@ -112,18 +111,25 @@ pub(super) fn prompts() -> ListPromptsResult {
                 ("experience", "justDoIt (default), showMe (see different directions first) or teachMe (learn while it happens)", false),
             ],
         ),
-        prompt("choose_photos", "Help me choose", "Look through a folder together and write down which pictures to keep, and why. Nothing is deleted.", &[
-            ("folder", "The folder to look through", false),
-            ("purpose", "What the pictures are for, and how many", false),
-        ]),
-        prompt("review_photo", "What do you see?", "Look at a photograph and talk about it. Nothing is changed.", &[("photo", "File name or path; without it, the open picture", false)]),
-    ];
-    r
+        prompt(
+            "choose_photos",
+            "Help me choose",
+            "Look through a folder together and write down which pictures to keep, and why. Nothing is deleted.",
+            &[("folder", "The folder to look through", false), ("purpose", "What the pictures are for, and how many", false)],
+        ),
+        prompt(
+            "review_photo",
+            "What do you see?",
+            "Look at a photograph and talk about it. Nothing is changed.",
+            &[("photo", "File name or path; without it, the open picture", false)],
+        ),
+    ])
 }
 
 pub(super) fn get_prompt(name: &str, arguments: &serde_json::Map<String, Value>) -> Result<GetPromptResult, McpError> {
     let given = |k: &str| arguments.get(k).and_then(Value::as_str).map(str::trim).filter(|v| !v.is_empty());
-    let photo = given("photo").map_or_else(|| "the open picture, or the newest one files_list finds if none is open".to_owned(), |p| format!("the photograph `{p}`"));
+    let photo =
+        given("photo").map_or_else(|| "the open picture, or the newest one files_list finds if none is open".to_owned(), |p| format!("the photograph `{p}`"));
     let text = match name {
         "develop_photo" => {
             let experience = match given("experience") {
@@ -186,8 +192,7 @@ impl MagicpicMcp {
     }
 
     pub(super) async fn select(&self, p: SelectionParams) -> CallToolResult {
-        let choices: Vec<Choice> =
-            p.pictures.into_iter().map(|c| Choice { path: c.path, choice: c.choice, favorite: c.favorite, reason: c.reason }).collect();
+        let choices: Vec<Choice> = p.pictures.into_iter().map(|c| Choice { path: c.path, choice: c.choice, favorite: c.favorite, reason: c.reason }).collect();
         match self.headless_op(move |h| h.photos_select(&p.file, p.note.as_deref().unwrap_or(""), &choices)).await {
             None => only_headless("photos_select"),
             Some(Err(e)) => fail(e),
@@ -202,7 +207,9 @@ impl MagicpicMcp {
             return Ok(());
         }
         if !matches!(id, "photo.apply" | "photo.revise") {
-            return Err(AutomationError::BadRequest(format!("`expect_revision` and `expect_document` guard edits; `{id}` is not one (photo.apply and photo.revise are)")));
+            return Err(AutomationError::BadRequest(format!(
+                "`expect_revision` and `expect_document` guard edits; `{id}` is not one (photo.apply and photo.revise are)"
+            )));
         }
         let Some(o) = params.as_object_mut() else { return Err(AutomationError::BadRequest("`params` must be an object".into())) };
         for (key, v) in [("expectRevision", revision), ("expectDocument", document)] {
@@ -215,7 +222,9 @@ impl MagicpicMcp {
 }
 
 fn only_headless(name: &str) -> CallToolResult {
-    fail(format!("`{name}` reads folders and works in headless mode; in bridge mode open the pictures in the app and compare them with command_run photo.series"))
+    fail(format!(
+        "`{name}` reads folders and works in headless mode; in bridge mode open the pictures in the app and compare them with command_run photo.series"
+    ))
 }
 
 /// Decoding check for tests of picture results.

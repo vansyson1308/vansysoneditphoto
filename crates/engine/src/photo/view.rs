@@ -30,8 +30,16 @@ const MARKS: [[f32; 3]; 6] = [[1.0, 0.85, 0.1], [0.2, 0.85, 1.0], [1.0, 0.45, 0.
 
 /// 3 × 5 dots per digit, row by row.
 const DIGITS: [u16; 10] = [
-    0b111_101_101_101_111, 0b010_110_010_010_111, 0b111_001_111_100_111, 0b111_001_111_001_111, 0b101_101_111_001_001, 0b111_100_111_001_111,
-    0b111_100_111_101_111, 0b111_001_001_010_010, 0b111_101_111_101_111, 0b111_101_111_001_111,
+    0b111_101_101_101_111,
+    0b010_110_010_010_111,
+    0b111_001_111_100_111,
+    0b111_001_111_001_111,
+    0b101_101_111_001_001,
+    0b111_100_111_001_111,
+    0b111_100_111_101_111,
+    0b111_001_001_010_010,
+    0b111_101_111_101_111,
+    0b111_101_111_001_111,
 ];
 
 fn put(p: &mut Picture, x: i64, y: i64, c: [f32; 3]) {
@@ -96,7 +104,10 @@ fn outline(p: &mut Picture, a: &Area, to: &dyn Fn([f64; 2]) -> [f64; 2], c: [f32
         Area::Polygon(pts) => closed(pts),
         Area::Box([x, y, w, h]) => closed(&[[*x, *y], [x + w, *y], [x + w, y + h], [*x, y + h]]),
         Area::Ellipse([x, y, w, h]) => {
-            let pts: Vec<[f64; 2]> = (0..48).map(|i| (f64::from(i) * std::f64::consts::TAU / 48.0).sin_cos()).map(|(s, k)| [x + w / 2.0 * (1.0 + k), y + h / 2.0 * (1.0 + s)]).collect();
+            let pts: Vec<[f64; 2]> = (0..48)
+                .map(|i| (f64::from(i) * std::f64::consts::TAU / 48.0).sin_cos())
+                .map(|(s, k)| [x + w / 2.0 * (1.0 + k), y + h / 2.0 * (1.0 + s)])
+                .collect();
             closed(&pts);
         }
         Area::Point(q) => {
@@ -160,25 +171,35 @@ pub(crate) fn sheet_json(p: &Value, cmd: &str, cells: &[Picture]) -> Result<Valu
     encode(p, cmd, &sheet(cells))
 }
 
-/// Lines every tenth of the shown part, labelled in document pixels, so a place seen can be named.
+/// Lines at round document pixels, about ten along the longer side, labelled, so a place seen can
+/// be named.
 fn draw_grid(pic: &mut Picture, shown: Frame) {
     let dot = dot_of(pic).min(3);
-    let (w, h) = (i64::from(pic.0), i64::from(pic.1));
-    for k in 1..10i64 {
-        let (x, y) = (w * k / 10, h * k / 10);
-        for i in 0..h {
-            let v = if i / 4 % 2 == 0 { 0.95 } else { 0.1 };
-            put(pic, x, i, [v; 3]);
-        }
-        for i in 0..w {
-            let v = if i / 4 % 2 == 0 { 0.95 } else { 0.1 };
-            put(pic, i, y, [v; 3]);
+    let size = [i64::from(pic.0), i64::from(pic.1)];
+    let (from, long) = ([i64::from(shown.x), i64::from(shown.y)], [i64::from(shown.width).max(1), i64::from(shown.height).max(1)]);
+    // 1, 2 or 5 times a power of ten.
+    let wish = long[0].max(long[1]) / 10;
+    let mut step = 1i64;
+    while step < wish {
+        step = if step.to_string().starts_with('2') { step / 2 * 5 } else { step * 2 };
+    }
+    let lines = |axis: usize| (1..=64i64).map(move |k| (from[axis] / step + k) * step).take_while(move |v| *v < from[axis] + long[axis]);
+    for axis in 0..2 {
+        for v in lines(axis) {
+            let at = (v - from[axis]) * size[axis] / long[axis];
+            for i in 0..size[1 - axis] {
+                let c = if i / 4 % 2 == 0 { 0.95 } else { 0.1 };
+                let (x, y) = if axis == 0 { (at, i) } else { (i, at) };
+                put(pic, x, y, [c; 3]);
+            }
         }
     }
-    for k in (1..10i64).step_by(2) {
-        let (x, y) = (w * k / 10, h * k / 10);
-        label(pic, x + 2, 2, u64::from(shown.x) + u64::from(shown.width) * k as u64 / 10, dot, [1.0; 3]);
-        label(pic, 2, y + 2, u64::from(shown.y) + u64::from(shown.height) * k as u64 / 10, dot, [1.0; 3]);
+    for axis in 0..2 {
+        for v in lines(axis).step_by(2) {
+            let at = (v - from[axis]) * size[axis] / long[axis];
+            let (x, y) = if axis == 0 { (at + 2, 2) } else { (2, at + 2) };
+            label(pic, x, y, v.unsigned_abs(), dot, [1.0; 3]);
+        }
     }
 }
 
@@ -239,7 +260,11 @@ fn view(s: &mut Session, p: &Value) -> Result<Value> {
     let shown = region.unwrap_or_else(|| whole(&doc));
     let need = |what: &str| record.as_ref().ok_or_else(|| bad(VIEW, format!("\"show\":\"{what}\" needs a photo record: photo.begin first")));
     let base = || -> Result<Document> {
-        if mine.is_empty() { Err(bad(VIEW, "no plan is applied, so there is no “before”: \"show\":\"picture\" shows the photograph")) } else { Ok(plan::without(&doc, &mine)) }
+        if mine.is_empty() {
+            Err(bad(VIEW, "no plan is applied, so there is no “before”: \"show\":\"picture\" shows the photograph"))
+        } else {
+            Ok(plan::without(&doc, &mine))
+        }
     };
     let mut extra = serde_json::Map::new();
     let mut saw = false;
@@ -319,7 +344,10 @@ fn view(s: &mut Session, p: &Value) -> Result<Value> {
             let all = f64::from(w) * f64::from(h) / 100.0;
             let share = n.map(|v| (v as f64 / all * 100.0).round() / 100.0);
             extra.insert("percent".into(), json!({"top": share[0], "black": share[1]}));
-            extra.insert("legend".into(), json!("red: pure white; orange: at least one channel at its top; blue: pure black. A lamp or the sun may be white, a silhouette black"));
+            extra.insert(
+                "legend".into(),
+                json!("red: pure white; orange: at least one channel at its top; blue: pure black. A lamp or the sun may be white, a silhouette black"),
+            );
             pic
         }
         "notes" => {
@@ -333,7 +361,10 @@ fn view(s: &mut Session, p: &Value) -> Result<Value> {
                 legend.push(json!({"number": i + 1, "id": e.id, "role": e.role, "protect": e.protect, "drawn": drawn}));
             }
             extra.insert("elements".into(), json!(legend));
-            extra.insert("legend".into(), json!("outlines of the recorded elements; one described by a mask expression is not drawn (\"show\":\"mask\",\"element\":id)"));
+            extra.insert(
+                "legend".into(),
+                json!("outlines of the recorded elements; one described by a mask expression is not drawn (\"show\":\"mask\",\"element\":id)"),
+            );
             pic
         }
         _ => {
@@ -342,7 +373,10 @@ fn view(s: &mut Session, p: &Value) -> Result<Value> {
             let found = r.plans.iter().rev().find(|x| id.as_ref().map_or(x.applied.is_empty(), |id| x.id == *id));
             let x = found.ok_or_else(|| bad(VIEW, "there is no such plan waiting: photo.status lists them"))?;
             if plan::state_word(x, &doc) != "planned" || x.picture != picture {
-                return Err(bad(VIEW, format!("`{}` was made for another state of the picture (or is applied already); photo.view \"compare\" shows what is applied", x.id)));
+                return Err(bad(
+                    VIEW,
+                    format!("`{}` was made for another state of the picture (or is applied already); photo.view \"compare\" shows what is applied", x.id),
+                ));
             }
             let back = r.from_source(&doc).ok_or_else(|| bad(VIEW, "the canvas was changed outside a plan"))?;
             let ops = plan::on_canvas(&x.operations, &back);
@@ -432,7 +466,13 @@ fn mask_wanted(p: &Value, r: Option<&Record>, doc: &Document) -> Result<Value> {
     if let Some(id) = opt::<String>(VIEW, p, "operation")? {
         let r = r.ok_or_else(|| bad(VIEW, "no plan is recorded"))?;
         let which: Option<String> = opt(VIEW, p, "plan")?;
-        let op = r.plans.iter().rev().filter(|x| which.as_ref().is_none_or(|w| x.id == *w)).find_map(|x| x.operation(&id)).ok_or_else(|| bad(VIEW, format!("no plan has an operation `{id}`")))?;
+        let op = r
+            .plans
+            .iter()
+            .rev()
+            .filter(|x| which.as_ref().is_none_or(|w| x.id == *w))
+            .find_map(|x| x.operation(&id))
+            .ok_or_else(|| bad(VIEW, format!("no plan has an operation `{id}`")))?;
         let m = op.mask.as_ref().ok_or_else(|| bad(VIEW, format!("`{id}` has no mask: it applies to the whole picture")))?;
         let back = r.from_source(doc).ok_or_else(|| bad(VIEW, "the canvas was changed outside a plan"))?;
         return Ok(mask::mapped(m, &back));

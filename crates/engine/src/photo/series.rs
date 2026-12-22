@@ -96,7 +96,13 @@ fn series(s: &mut Session, p: &Value) -> Result<Value> {
         Some(i) => Traits::of(&s.documents().get(i).ok_or(crate::EngineError::NoDocument)?.doc)?.0,
         None => {
             let m = |f: &dyn Fn(&Traits) -> f32| median(traits.iter().map(|t| f(&t.2.0)).collect());
-            Traits { middle: m(&|t| t.middle), dark_end: m(&|t| t.dark_end), light_end: m(&|t| t.light_end), tint: [m(&|t| t.tint[0]), m(&|t| t.tint[1])], chroma: m(&|t| t.chroma) }
+            Traits {
+                middle: m(&|t| t.middle),
+                dark_end: m(&|t| t.dark_end),
+                light_end: m(&|t| t.light_end),
+                tint: [m(&|t| t.tint[0]), m(&|t| t.tint[1])],
+                chroma: m(&|t| t.chroma),
+            }
         }
     };
     // Pictures near one another count as one light: each joins the first group it is close to.

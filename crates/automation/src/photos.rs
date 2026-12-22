@@ -122,7 +122,9 @@ impl Headless {
         v["unread"] = json!(unread);
         v["total"] = json!(all.len());
         v["nextOffset"] = json!((next < all.len()).then_some(next));
-        v["advice"] = json!("The numbers help to look, they don't choose. Open a picture with doc_open before you judge focus or a face, and say why in photos_select. A soft or dark picture may be the one the person cares about: keep it as a maybe and ask");
+        v["advice"] = json!(
+            "The numbers help to look, they don't choose. Open a picture with doc_open before you judge focus or a face, and say why in photos_select. A soft or dark picture may be the one the person cares about: keep it as a maybe and ask"
+        );
         Ok(v)
     }
 
@@ -153,13 +155,16 @@ impl Headless {
             let id = id_of(&self.picture_bytes(&c.path)?);
             rows.push(json!({"path": c.path, "id": id, "choice": c.choice, "favorite": c.favorite, "reason": c.reason}));
         }
-        let text = serde_json::to_string_pretty(&json!({"magicpicSelection": VERSION, "note": note, "pictures": rows})).map_err(|e| AutomationError::Other(e.to_string()))?;
+        let text = serde_json::to_string_pretty(&json!({"magicpicSelection": VERSION, "note": note, "pictures": rows}))
+            .map_err(|e| AutomationError::Other(e.to_string()))?;
         if self.exists_for_write(file) {
             return Err(bad(format!("`{file}` is already there and is not written over; choose a new name")));
         }
         self.write_render(std::path::Path::new(file), text.as_bytes())?;
         let count = |what: &str| choices.iter().filter(|c| c.choice == what).count();
-        Ok(json!({"file": file, "picks": count("pick"), "maybes": count("maybe"), "nos": count("no"), "favorites": choices.iter().filter(|c| c.favorite).count(), "photographs": "none was moved, changed or deleted"}))
+        Ok(
+            json!({"file": file, "picks": count("pick"), "maybes": count("maybe"), "nos": count("no"), "favorites": choices.iter().filter(|c| c.favorite).count(), "photographs": "none was moved, changed or deleted"}),
+        )
     }
 
     fn read_selection(&self, path: &str) -> Result<Vec<Choice>, AutomationError> {

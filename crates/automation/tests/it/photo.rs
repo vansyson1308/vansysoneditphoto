@@ -88,16 +88,21 @@ async fn develop(client: &Mcp) -> Value {
     let v = run(client, "photo.measure", json!({"region": {"x": 180, "y": 80, "width": 120, "height": 160}})).await;
     assert_eq!(v["light"]["brighterTowards"], "left", "{v}");
     // What was seen, where, and what must stay.
-    run(client, "photo.annotate", json!({
-        "observations": [
-            {"text": "The window lights the left cheek; the right side falls into shadow", "area": {"box": [180, 80, 120, 160]}, "basis": "view"},
-            {"text": "The red sign pulls the eye out of the picture", "area": {"box": [400, 40, 40, 30]}, "basis": "view"},
-            {"text": "Quiet and close", "kind": "interpretation"}],
-        "elements": [
-            {"id": "face", "name": "her face", "role": "subject", "area": {"ellipse": FACE}, "protect": ["identity", "texture", "light", "warmth"]},
-            {"id": "window", "role": "light", "area": {"box": [0, 0, 70, 320]}, "protect": ["highlights"]},
-            {"id": "sign", "role": "distraction", "area": {"box": [400, 40, 40, 30]}}],
-    })).await;
+    run(
+        client,
+        "photo.annotate",
+        json!({
+            "observations": [
+                {"text": "The window lights the left cheek; the right side falls into shadow", "area": {"box": [180, 80, 120, 160]}, "basis": "view"},
+                {"text": "The red sign pulls the eye out of the picture", "area": {"box": [400, 40, 40, 30]}, "basis": "view"},
+                {"text": "Quiet and close", "kind": "interpretation"}],
+            "elements": [
+                {"id": "face", "name": "her face", "role": "subject", "area": {"ellipse": FACE}, "protect": ["identity", "texture", "light", "warmth"]},
+                {"id": "window", "role": "light", "area": {"box": [0, 0, 70, 320]}, "protect": ["highlights"]},
+                {"id": "sign", "role": "distraction", "area": {"box": [400, 40, 40, 30]}}],
+        }),
+    )
+    .await;
     let r = call(client, "command_run", json!({"id": "photo.plan", "params": {
         "name": "Closer to her", "intention": "Her face comes forward out of the quiet room; the window stays the light",
         "operations": [
@@ -148,7 +153,12 @@ async fn one_sentence_becomes_a_reviewed_edit_with_a_checked_export() {
     let (sheet, _) = look(&client, json!({"show": "compare"})).await;
     assert!(sheet.dimensions().0 > W || sheet.dimensions().1 > H);
     look(&client, json!({"element": "face"})).await;
-    let v = run(&client, "photo.review", json!({"verdicts": [{"by": "colorist", "words": "The whole room turned orange; the window lost its white", "keep": false}]})).await;
+    let v = run(
+        &client,
+        "photo.review",
+        json!({"verdicts": [{"by": "colorist", "words": "The whole room turned orange; the window lost its white", "keep": false}]}),
+    )
+    .await;
     assert!(v["findings"].as_array().unwrap().iter().all(|f| f["evidence"].is_object() || f["evidence"].is_string()), "{v}");
     // The questionable one is reduced, and nothing else is touched.
     let v = run(&client, "photo.revise", json!({"changes": [{"operation": "warmth", "strength": 0.35, "mask": {"element": "window", "invert": true, "feather": 20}}], "because": "the filter coloured the window light"})).await;
@@ -158,7 +168,8 @@ async fn one_sentence_becomes_a_reviewed_edit_with_a_checked_export() {
     assert!(at(&after, 210, 150) > at(&before, 210, 150) + 4.0, "her face is lighter");
     assert!(at(&after, 415, 50) < at(&before, 415, 50) - 10.0, "the sign is quieter");
     assert!((at(&after, 20, 150) - at(&before, 20, 150)).abs() < 2.0, "the window is as it was");
-    let v = run(&client, "photo.finish", json!({"outcome": "delivered", "summary": "Mặt mẹ sáng hơn một chút, tấm biển đỏ dịu xuống, ánh cửa sổ giữ nguyên."})).await;
+    let v = run(&client, "photo.finish", json!({"outcome": "delivered", "summary": "Mặt mẹ sáng hơn một chút, tấm biển đỏ dịu xuống, ánh cửa sổ giữ nguyên."}))
+        .await;
     assert_eq!(v["changes"].as_array().unwrap().len(), 3);
 
     // The master keeps the layers; the copy is flat, and is opened again and compared.
@@ -266,7 +277,8 @@ async fn a_folder_is_looked_through_and_the_choice_is_written_down() {
     assert_eq!(json_of(&call(&client, "session_list", json!({})).await)["documents"], json!([]));
 
     let choice = |path: &str, c: &str| json!({"path": path, "choice": c, "reason": "her eyes are open"});
-    let args = json!({"file": "choice.json", "note": "for grandmother", "pictures": [choice("a2.jpg", "pick"), choice("a1.jpg", "no"), choice("b.jpg", "maybe")]});
+    let args =
+        json!({"file": "choice.json", "note": "for grandmother", "pictures": [choice("a2.jpg", "pick"), choice("a1.jpg", "no"), choice("b.jpg", "maybe")]});
     let v = json_of(&call(&client, "photos_select", args.clone()).await);
     assert_eq!((v["picks"].as_u64(), v["nos"].as_u64()), (Some(1), Some(1)));
     assert!(error_of(&call(&client, "photos_select", args).await).contains("not written over"));

@@ -62,14 +62,7 @@ impl Map {
     pub fn after(&self, first: &Map) -> Map {
         let (a, b) = (&self.0, &first.0);
         let origin = self.apply([b[2], b[5]]);
-        Map([
-            a[0] * b[0] + a[1] * b[3],
-            a[0] * b[1] + a[1] * b[4],
-            origin[0],
-            a[3] * b[0] + a[4] * b[3],
-            a[3] * b[1] + a[4] * b[4],
-            origin[1],
-        ])
+        Map([a[0] * b[0] + a[1] * b[3], a[0] * b[1] + a[1] * b[4], origin[0], a[3] * b[0] + a[4] * b[3], a[3] * b[1] + a[4] * b[4], origin[1]])
     }
     pub fn inverse(&self) -> Option<Map> {
         let m = &self.0;
@@ -160,9 +153,10 @@ impl Area {
             return Err(bad(cmd, format!("{what}: an area needs finite coordinates, a positive width and height, and 3 to {MAX_POINTS} points for a polygon")));
         }
         match self.bounds() {
-            Some([x0, y0, x1, y1]) if x1 < 0.0 || y1 < 0.0 || x0 > w || y0 > h => {
-                Err(bad(cmd, format!("{what}: the area lies outside the {w} x {h} canvas (positions are document pixels; pass \"coords\":\"fraction\" for 0..1)")))
-            }
+            Some([x0, y0, x1, y1]) if x1 < 0.0 || y1 < 0.0 || x0 > w || y0 > h => Err(bad(
+                cmd,
+                format!("{what}: the area lies outside the {w} x {h} canvas (positions are document pixels; pass \"coords\":\"fraction\" for 0..1)"),
+            )),
             _ => Ok(()),
         }
     }
@@ -324,8 +318,24 @@ impl Default for Brief {
 
 /// Fields of the brief a caller may set.
 const BRIEF_KEYS: &[&str] = &[
-    "request", "language", "experience", "genre", "purpose", "audience", "feeling", "style", "realism", "retouching", "output", "keep", "avoid", "accept",
-    "stated", "assumed", "questions", "vision",
+    "request",
+    "language",
+    "experience",
+    "genre",
+    "purpose",
+    "audience",
+    "feeling",
+    "style",
+    "realism",
+    "retouching",
+    "output",
+    "keep",
+    "avoid",
+    "accept",
+    "stated",
+    "assumed",
+    "questions",
+    "vision",
 ];
 
 /// Whether `text` uses letters only Vietnamese has (or its tone marks): enough to answer in it.
@@ -533,7 +543,8 @@ impl Record {
         for s in self.brief.said.iter().rev().take(3).rev() {
             t.push_str(&format!("\nThen: {}", s.words));
         }
-        let protected: Vec<&str> = self.elements.iter().filter(|e| !e.protect.is_empty()).map(|e| if e.name.is_empty() { e.id.as_str() } else { e.name.as_str() }).collect();
+        let protected: Vec<&str> =
+            self.elements.iter().filter(|e| !e.protect.is_empty()).map(|e| if e.name.is_empty() { e.id.as_str() } else { e.name.as_str() }).collect();
         if !protected.is_empty() {
             t.push_str(&format!("\nProtected: {}", protected.join(", ")));
         }
@@ -812,7 +823,15 @@ fn annotate(s: &mut Session, p: &Value) -> Result<Value> {
         };
         check_id(ANNOTATE, &id)?;
         let area = to_source_areas(ANNOTATE, &format!("observation `{id}`"), o.area, fraction, &r, &st.doc)?;
-        let new = Observation { id: id.clone(), kind: o.kind, text: o.text.trim().into(), area, basis: o.basis.map(|b| clip_text(&b, 200)), confidence: o.confidence, picture: picture.clone() };
+        let new = Observation {
+            id: id.clone(),
+            kind: o.kind,
+            text: o.text.trim().into(),
+            area,
+            basis: o.basis.map(|b| clip_text(&b, 200)),
+            confidence: o.confidence,
+            picture: picture.clone(),
+        };
         match r.observations.iter_mut().find(|x| x.id == id) {
             Some(x) => *x = new,
             None => r.observations.push(new),
@@ -882,10 +901,17 @@ fn status(s: &mut Session, p: &Value) -> Result<Value> {
     };
     super::plan::reconcile(&mut r, &st.doc);
     let map = r.from_source(&st.doc);
-    let place = |areas: &[Area]| map.map(|m| areas.iter().map(|a| match a {
-        Area::Mask(v) => Area::Mask(super::mask::mapped(v, &m)),
-        a => a.mapped(&m),
-    }).collect::<Vec<_>>());
+    let place = |areas: &[Area]| {
+        map.map(|m| {
+            areas
+                .iter()
+                .map(|a| match a {
+                    Area::Mask(v) => Area::Mask(super::mask::mapped(v, &m)),
+                    a => a.mapped(&m),
+                })
+                .collect::<Vec<_>>()
+        })
+    };
     let elements: Vec<Value> = r
         .elements
         .iter()

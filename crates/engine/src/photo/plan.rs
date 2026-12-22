@@ -34,7 +34,10 @@ const MAX_PLANS: usize = 12;
 pub(crate) const ADJUSTMENTS: &[(&str, &[&str])] = &[
     ("exposure", &["exposure", "offset", "gamma"]),
     ("brightnessContrast", &["brightness", "contrast", "legacy"]),
-    ("levels", &["inBlack", "gamma", "inWhite", "outBlack", "outWhite", "red", "green", "blue", "gray", "cyan", "magenta", "yellow", "black", "lightness", "a", "b"]),
+    (
+        "levels",
+        &["inBlack", "gamma", "inWhite", "outBlack", "outWhite", "red", "green", "blue", "gray", "cyan", "magenta", "yellow", "black", "lightness", "a", "b"],
+    ),
     ("curves", &["points", "red", "green", "blue", "gray", "cyan", "magenta", "yellow", "black", "lightness", "a", "b"]),
     ("vibrance", &["vibrance", "saturation"]),
     ("hueSaturation", &["hue", "saturation", "lightness", "colorize", "reds", "yellows", "greens", "cyans", "blues", "magentas"]),
@@ -409,7 +412,11 @@ fn check_operations(cmd: &str, ops: &[Operation], r: &Record) -> Result<()> {
                 if op.steps.is_empty() || op.steps.len() > MAX_STEPS {
                     return fail(format!("kind \"commands\" needs 1 to {MAX_STEPS} `steps`"));
                 }
-                if let Some(s) = op.steps.iter().find(|s| !stays_on_document(&s.id) || s.id.starts_with("photo.") || s.id == "image.crop" || crate::commands::find(&s.id).is_none()) {
+                if let Some(s) = op
+                    .steps
+                    .iter()
+                    .find(|s| !stays_on_document(&s.id) || s.id.starts_with("photo.") || s.id == "image.crop" || crate::commands::find(&s.id).is_none())
+                {
                     return fail(format!("`{}` can't be a step: steps are existing commands that edit this document only", s.id));
                 }
                 if let Some(s) = op.steps.iter().find(|s| !(s.params.is_object() || s.params.is_null())) {
@@ -539,10 +546,17 @@ fn run_operation(s: &mut Session, cmd: &str, op: &Operation, m: Option<&[f32]>, 
             let after = doc_of(s)?;
             for (_, _, l) in before.walk() {
                 let same = after.layer(l.id).is_some_and(|n| {
-                    n.visible == l.visible && n.opacity == l.opacity && n.blend == l.blend && n.mask == l.mask && (l.children().is_some() || n.content == l.content)
+                    n.visible == l.visible
+                        && n.opacity == l.opacity
+                        && n.blend == l.blend
+                        && n.mask == l.mask
+                        && (l.children().is_some() || n.content == l.content)
                 });
                 if !same {
-                    return Err(fail(EngineError::Other(format!("it changed the layer “{}”, which it did not make. Work on a new layer, so the original stays as it was", l.name))));
+                    return Err(fail(EngineError::Other(format!(
+                        "it changed the layer “{}”, which it did not make. Work on a new layer, so the original stays as it was",
+                        l.name
+                    ))));
                 }
             }
         }
@@ -551,7 +565,10 @@ fn run_operation(s: &mut Session, cmd: &str, op: &Operation, m: Option<&[f32]>, 
         }
     }
     let now = doc_of(s)?;
-    let path_free = |id: &LayerId| now.path_of(*id).is_some_and(|p| !p.split_last().is_some_and(|(_, up)| (1..=up.len()).any(|n| now.layer_at(&up[..n]).is_some_and(|g| !known_ids.contains(&g.id)))));
+    let path_free = |id: &LayerId| {
+        now.path_of(*id)
+            .is_some_and(|p| !p.split_last().is_some_and(|(_, up)| (1..=up.len()).any(|n| now.layer_at(&up[..n]).is_some_and(|g| !known_ids.contains(&g.id)))))
+    };
     // New layers, leaving out what lies inside a new group.
     let made: Vec<LayerId> = layer_ids(&now).into_iter().filter(|id| !known_ids.contains(id)).filter(path_free).collect();
     if made.is_empty() {
@@ -679,11 +696,13 @@ fn wrong_scale(kind: &str, params: &Value) -> Option<String> {
             numbers(v, &mut n);
             (n.len() >= 4 && n.iter().all(|v| v.abs() <= 1.0)).then(|| format!("the curve `{k}` is given in 0..1; its points are [in, out] in 0..255"))
         }),
-        "brightnessContrast" | "vibrance" | "hueSaturation" | "colorBalance" | "blackWhite" | "photoFilter" | "channelMixer" | "selectiveColor" => object.iter().find_map(|(k, v)| {
-            let mut n = Vec::new();
-            numbers(v, &mut n);
-            n.iter().find(|v| **v != 0.0 && v.abs() < 1.0).map(|x| format!("`{k}` is {x}; it counts to 100, not to 1"))
-        }),
+        "brightnessContrast" | "vibrance" | "hueSaturation" | "colorBalance" | "blackWhite" | "photoFilter" | "channelMixer" | "selectiveColor" => {
+            object.iter().find_map(|(k, v)| {
+                let mut n = Vec::new();
+                numbers(v, &mut n);
+                n.iter().find(|v| **v != 0.0 && v.abs() < 1.0).map(|x| format!("`{k}` is {x}; it counts to 100, not to 1"))
+            })
+        }
         _ => None,
     }
 }
@@ -867,7 +886,10 @@ fn plan(s: &mut Session, p: &Value) -> Result<Value> {
         intention = clip_text(&i, 1000);
     }
     if ops.is_empty() {
-        return Err(bad(PLAN, "a plan needs at least one operation. If the picture is better left alone, that is a result too: photo.finish {\"outcome\":\"noEdit\",\"summary\":\"why\"}"));
+        return Err(bad(
+            PLAN,
+            "a plan needs at least one operation. If the picture is better left alone, that is a result too: photo.finish {\"outcome\":\"noEdit\",\"summary\":\"why\"}",
+        ));
     }
     if intention.is_empty() {
         return Err(bad(PLAN, "say the `intention` in a sentence: what the picture should do for its viewer that it does not do yet"));
@@ -917,9 +939,11 @@ const APPLY: &str = "photo.apply";
 /// The plan a command is about: the one named, else the newest that `fits`.
 fn pick<'a>(cmd: &str, r: &'a Record, p: &Value, fits: impl Fn(&Plan) -> bool, none: &str) -> Result<&'a Plan> {
     match opt::<String>(cmd, p, "plan")? {
-        Some(id) => r.plans.iter().find(|x| x.id == id).ok_or_else(|| {
-            bad(cmd, format!("there is no plan `{id}`; there are: {}", r.plans.iter().map(|x| x.id.as_str()).collect::<Vec<_>>().join(", ")))
-        }),
+        Some(id) => {
+            r.plans.iter().find(|x| x.id == id).ok_or_else(|| {
+                bad(cmd, format!("there is no plan `{id}`; there are: {}", r.plans.iter().map(|x| x.id.as_str()).collect::<Vec<_>>().join(", ")))
+            })
+        }
         None => r.plans.iter().rev().find(|x| fits(x)).ok_or_else(|| bad(cmd, none)),
     }
 }
@@ -937,7 +961,10 @@ fn guard(s: &Session, cmd: &str, p: &Value) -> Result<()> {
     {
         return Err(bad(
             cmd,
-            format!("the document changed since you last looked: it is at revision {}, not {n}. Nothing was changed. See photo.status and look again", st.revision),
+            format!(
+                "the document changed since you last looked: it is at revision {}, not {n}. Nothing was changed. See photo.status and look again",
+                st.revision
+            ),
         ));
     }
     if s.active_job().is_some() {
@@ -1093,7 +1120,12 @@ fn revise(s: &mut Session, p: &Value) -> Result<Value> {
     let mut plan = pick(REVISE, &r, p, |x| !x.applied.is_empty(), "no plan is applied yet: photo.apply one first")?.clone();
     match state_word(&plan, &doc) {
         "planned" => return Err(bad(REVISE, format!("`{0}` is not applied. Change it with photo.plan {{\"from\":\"{0}\",\"operations\":[…]}}", plan.id))),
-        "gone" => return Err(bad(REVISE, format!("the layers of `{0}` are gone (undone or deleted). photo.plan {{\"from\":\"{0}\"}} starts from it again", plan.id))),
+        "gone" => {
+            return Err(bad(
+                REVISE,
+                format!("the layers of `{0}` are gone (undone or deleted). photo.plan {{\"from\":\"{0}\"}} starts from it again", plan.id),
+            ));
+        }
         _ => {}
     }
     let mut changes: Vec<Revision> = opt(REVISE, p, "changes")?.unwrap_or_default();
@@ -1121,7 +1153,15 @@ fn revise(s: &mut Session, p: &Value) -> Result<Value> {
     let mut ops = on_canvas(&plan.operations, &back);
     for c in &changes {
         let op = ops.iter_mut().find(|o| o.id == c.operation).ok_or_else(|| {
-            bad(REVISE, format!("`{}` has no operation `{}`; it has: {}", plan.id, c.operation, plan.operations.iter().map(|o| o.id.as_str()).collect::<Vec<_>>().join(", ")))
+            bad(
+                REVISE,
+                format!(
+                    "`{}` has no operation `{}`; it has: {}",
+                    plan.id,
+                    c.operation,
+                    plan.operations.iter().map(|o| o.id.as_str()).collect::<Vec<_>>().join(", ")
+                ),
+            )
         })?;
         let applied = plan.applied.iter().find(|a| a.operation == c.operation);
         let fail = |m: &str| Err(bad(REVISE, format!("`{}`: {m}", c.operation)));
@@ -1182,8 +1222,13 @@ fn revise(s: &mut Session, p: &Value) -> Result<Value> {
     let before_shot = look::shot(REVISE, &doc, None, look::MEASURE_SIDE)?;
     let base_shot = look::shot(REVISE, &base, None, look::MEASURE_SIDE)?;
     let key = format!("photo:{}:{}", plan.id, s.active().map_or(0, |d| d.revision));
-    let touched: Vec<LayerId> =
-        changes.iter().filter_map(|c| plan.applied.iter().find(|a| a.operation == c.operation)).flat_map(|a| &a.layers).filter_map(|m| layer_of(&doc, m)).map(|l| l.id).collect();
+    let touched: Vec<LayerId> = changes
+        .iter()
+        .filter_map(|c| plan.applied.iter().find(|a| a.operation == c.operation))
+        .flat_map(|a| &a.layers)
+        .filter_map(|m| layer_of(&doc, m))
+        .map(|l| l.id)
+        .collect();
     let others = |d: &Document| -> Vec<(LayerId, String, bool)> {
         d.walk()
             .into_iter()
@@ -1218,7 +1263,13 @@ fn revise(s: &mut Session, p: &Value) -> Result<Value> {
                 a.removed = c.remove;
                 if !c.remove {
                     let on = doc_of(s)?.size;
-                    let from = r.canvases.iter().rev().find(|k| (k.width, k.height) == (on.width, on.height)).map(|k| k.to_source).ok_or_else(|| bad(REVISE, NOT_KNOWN))?;
+                    let from = r
+                        .canvases
+                        .iter()
+                        .rev()
+                        .find(|k| (k.width, k.height) == (on.width, on.height))
+                        .map(|k| k.to_source)
+                        .ok_or_else(|| bad(REVISE, NOT_KNOWN))?;
                     run_operation(s, REVISE, op, None, &mine, &key, Place::Top)?;
                     let now = doc_of(s)?.size;
                     canvas = Some(Canvas { width: now.width, height: now.height, to_source: from.after(&crop_map(&op.params, on.width, on.height)) });
@@ -1245,14 +1296,19 @@ fn revise(s: &mut Session, p: &Value) -> Result<Value> {
                 done.push(json!({"operation": op.id, "now": "restored"}));
                 continue;
             }
-            let ids: Vec<LayerId> = { let d = doc_of(s)?; a.layers.iter().filter_map(|m| layer_of(&d, m)).map(|l| l.id).collect() };
+            let ids: Vec<LayerId> = {
+                let d = doc_of(s)?;
+                a.layers.iter().filter_map(|m| layer_of(&d, m)).map(|l| l.id).collect()
+            };
             if c.remove {
                 joined(s, &key, |d, active| {
                     for id in &ids {
                         take_layer(&mut d.layers, *id);
                     }
                     // A group this left empty held nothing else.
-                    d.layers.retain(|l| l.children().is_none_or(|c| !c.is_empty()) || doc.layer(l.id).is_some_and(|b| b.children().is_some_and(<[Layer]>::is_empty)));
+                    d.layers.retain(|l| {
+                        l.children().is_none_or(|c| !c.is_empty()) || doc.layer(l.id).is_some_and(|b| b.children().is_some_and(<[Layer]>::is_empty))
+                    });
                     *active = d.layers.last().map(|l| l.id);
                     Ok(())
                 })?;
@@ -1362,7 +1418,8 @@ fn revise(s: &mut Session, p: &Value) -> Result<Value> {
         r.brief.version += 1;
         plan.brief = r.brief.version;
     }
-    let words: Vec<String> = done.iter().map(|d| format!("{} {}", d["now"].as_str().unwrap_or("changed"), d["operation"].as_str().unwrap_or_default())).collect();
+    let words: Vec<String> =
+        done.iter().map(|d| format!("{} {}", d["now"].as_str().unwrap_or("changed"), d["operation"].as_str().unwrap_or_default())).collect();
     r.decide(format!("Revised “{}”: {}", plan.name, words.join(", ")), because);
     r.outcome = None;
     if let Some(x) = r.plans.iter_mut().find(|x| x.id == plan.id) {
@@ -1388,7 +1445,8 @@ fn explore(s: &mut Session, p: &Value) -> Result<Value> {
     let mut r = need(s, EXPLORE)?;
     let doc = target_doc(s)?;
     let map = r.to_source(&doc).ok_or_else(|| bad(EXPLORE, NOT_KNOWN))?;
-    let mut given: Vec<Direction> = opt(EXPLORE, p, "directions")?.ok_or_else(|| bad(EXPLORE, "pass `directions`: [{\"name\",\"intention\",\"operations\"}]"))?;
+    let mut given: Vec<Direction> =
+        opt(EXPLORE, p, "directions")?.ok_or_else(|| bad(EXPLORE, "pass `directions`: [{\"name\",\"intention\",\"operations\"}]"))?;
     if given.is_empty() || given.len() > MAX_DIRECTIONS {
         return Err(bad(EXPLORE, format!("pass 1 to {MAX_DIRECTIONS} directions")));
     }

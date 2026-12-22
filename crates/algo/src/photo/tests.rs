@@ -134,7 +134,7 @@ fn a_small_red_sign_pulls_more_than_a_quiet_scene_and_says_why() {
 
 #[test]
 fn noise_and_blur_are_measured() {
-    let edges = |x: usize| if (x / 20) % 2 == 0 { 30.0 } else { 70.0 };
+    let edges = |x: usize| if (x / 20).is_multiple_of(2) { 30.0 } else { 70.0 };
     let clean = Pic::new(160, 160, |x, _| [edges(x), 0.0, 0.0]);
     let grainy = Pic::new(160, 160, |x, y| [edges(x) + 3.0 * noise(x, y), 0.0, 0.0]);
     let (c, g) = (detail(&clean.photo()).unwrap(), detail(&grainy.photo()).unwrap());

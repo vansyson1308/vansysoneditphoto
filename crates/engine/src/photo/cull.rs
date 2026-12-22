@@ -108,11 +108,7 @@ fn groups(all: &[&Thumb]) -> Vec<(&'static str, Vec<usize>)> {
             let near = t.taken.as_deref().and_then(seconds).zip(o.taken.as_deref().and_then(seconds)).is_some_and(|(a, b)| (a - b).abs() <= BURST_SECONDS);
             // A plain picture has no pattern to compare.
             let patterned = t.pattern.count_ones() > 3 || o.pattern.count_ones() > 3;
-            if near && far <= BURST {
-                Some("burst")
-            } else {
-                (patterned && far <= SAME && (t.middle - o.middle).abs() < 22.0).then_some("alike")
-            }
+            if near && far <= BURST { Some("burst") } else { (patterned && far <= SAME && (t.middle - o.middle).abs() < 22.0).then_some("alike") }
         };
         // Compared with the last member too: a burst drifts.
         match out.iter_mut().find_map(|g| g.1.first().and_then(|j| joins(*j)).or_else(|| g.1.last().and_then(|j| joins(*j))).map(|k| (g, k))) {
@@ -133,11 +129,18 @@ pub fn sheet(thumbs: &[&Thumb], options: &Value) -> Result<Value> {
     let cells: Vec<_> = thumbs.iter().map(|t| t.picture.clone()).collect();
     let mut v = super::view::sheet_json(options, SHEET, &cells)?;
     if let Some(o) = v.as_object_mut() {
-        o.insert("pictures".into(), thumbs.iter().enumerate().map(|(i, t)| {
-            let mut j = t.json();
-            j["number"] = json!(i + 1);
-            j
-        }).collect());
+        o.insert(
+            "pictures".into(),
+            thumbs
+                .iter()
+                .enumerate()
+                .map(|(i, t)| {
+                    let mut j = t.json();
+                    j["number"] = json!(i + 1);
+                    j
+                })
+                .collect(),
+        );
         o.insert("belongTogether".into(), groups(thumbs).into_iter().map(|(kind, m)| {
             let clearest = m.iter().copied().max_by(|a, b| thumbs.get(*a).map(|t| t.focus.0).unwrap_or(0.0).total_cmp(&thumbs.get(*b).map(|t| t.focus.0).unwrap_or(0.0)));
             json!({"why": if kind == "burst" { "taken within seconds and alike" } else { "alike" }, "numbers": m.iter().map(|i| i + 1).collect::<Vec<_>>(), "sharpestDetail": clearest.map(|i| i + 1)})
@@ -155,12 +158,20 @@ mod tests {
         t.execute("file.new", json!({"width": 90, "height": 60})).unwrap();
         t.edit("x", |doc, _| {
             let fmt = doc.pixel_format();
-            let v: Vec<_> = (0..60 * 90).flat_map(|i| { let v = f((i % 90) as f32, (i / 90) as f32); magicpic_raster::from_rgba(&fmt, [v, v, v, 1.0]) }).collect();
+            let v: Vec<_> = (0..60 * 90)
+                .flat_map(|i| {
+                    let v = f((i % 90) as f32, (i / 90) as f32);
+                    magicpic_raster::from_rgba(&fmt, [v, v, v, 1.0])
+                })
+                .collect();
             let b = doc.bounds();
             crate::pixels_mut(&mut doc.layers[0])?.write_region(b, &v);
-            doc.metadata.exif = taken.map(|d| std::sync::Arc::new(magicpic_algo::exif::build(&magicpic_algo::exif::CameraInfo { date_taken: Some(d.into()), ..Default::default() })));
+            doc.metadata.exif = taken.map(|d| {
+                std::sync::Arc::new(magicpic_algo::exif::build(&magicpic_algo::exif::CameraInfo { date_taken: Some(d.into()), ..Default::default() }))
+            });
             Ok(())
-        }).unwrap();
+        })
+        .unwrap();
         Thumb::of(s, &t.active().unwrap().doc.clone(), 128).unwrap()
     }
 

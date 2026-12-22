@@ -114,22 +114,31 @@ fn a_photograph_is_developed_reviewed_revised_and_finished() {
     let mut s = paint(8, window);
     let raw = original(&s);
     let before = pixels(&s);
-    let v = begin(&mut s, json!({"request": "Làm ảnh này đẹp lên giúp mình", "genre": "portraits", "assumed": [{"what": "for the family", "confidence": "low"}]}));
+    let v =
+        begin(&mut s, json!({"request": "Làm ảnh này đẹp lên giúp mình", "genre": "portraits", "assumed": [{"what": "for the family", "confidence": "low"}]}));
     assert_eq!(v["brief"]["language"], "vi", "Vietnamese is recognised");
     assert_eq!(v["picture"]["light"]["brighterTowards"], "left");
     let v = run(&mut s, "photo.view", json!({}));
     assert_eq!(decode(&v).dimensions(), (240, 160));
-    run(&mut s, "photo.annotate", json!({
-        "observations": [{"text": "The window lights the left of the face", "area": {"box": [90, 40, 30, 80]}, "basis": "view"}, {"text": "It feels quiet", "kind": "interpretation"}],
-        "elements": [{"id": "face", "role": "subject", "area": {"ellipse": FACE}, "protect": ["light", "warmth", "texture", "identity"]},
-                     {"id": "window", "role": "light", "area": {"box": [0, 0, 40, 160]}, "protect": ["highlights"]}],
-    }));
+    run(
+        &mut s,
+        "photo.annotate",
+        json!({
+            "observations": [{"text": "The window lights the left of the face", "area": {"box": [90, 40, 30, 80]}, "basis": "view"}, {"text": "It feels quiet", "kind": "interpretation"}],
+            "elements": [{"id": "face", "role": "subject", "area": {"ellipse": FACE}, "protect": ["light", "warmth", "texture", "identity"]},
+                         {"id": "window", "role": "light", "area": {"box": [0, 0, 40, 160]}, "protect": ["highlights"]}],
+        }),
+    );
     let past = s.active().unwrap().history.past_len();
-    let v = run(&mut s, "photo.plan", json!({"name": "Kinder light", "intention": "Bring the eyes out of the dark without losing the window", "operations": [
-        {"id": "calm-room", "purpose": "The room steps back", "kind": "exposure", "params": {"exposure": -0.4}, "mask": {"subtract": [{"whole": true}, {"element": "face", "feather": 12}, {"element": "window", "feather": 10}]}},
-        {"id": "face-light", "purpose": "A little more light on the face", "kind": "curves", "params": {"points": [[0, 0], [128, 158], [255, 255]]}, "mask": {"element": "face", "feather": 8}, "target": "face"},
-        {"id": "warm", "purpose": "The warmth of the lamp", "kind": "photoFilter", "params": {"density": 30}},
-    ]}));
+    let v = run(
+        &mut s,
+        "photo.plan",
+        json!({"name": "Kinder light", "intention": "Bring the eyes out of the dark without losing the window", "operations": [
+            {"id": "calm-room", "purpose": "The room steps back", "kind": "exposure", "params": {"exposure": -0.4}, "mask": {"subtract": [{"whole": true}, {"element": "face", "feather": 12}, {"element": "window", "feather": 10}]}},
+            {"id": "face-light", "purpose": "A little more light on the face", "kind": "curves", "params": {"points": [[0, 0], [128, 158], [255, 255]]}, "mask": {"element": "face", "feather": 8}, "target": "face"},
+            {"id": "warm", "purpose": "The warmth of the lamp", "kind": "photoFilter", "params": {"density": 30}},
+        ]}),
+    );
     assert_eq!(v["plan"], "plan-1");
     assert_eq!(pixels(&s), before, "a plan changes nothing");
     let v = run(&mut s, "photo.view", json!({"show": "plan"}));
@@ -188,12 +197,20 @@ fn window_light_that_is_flattened_is_reported_and_kept_when_the_lift_is_held_off
     let v = run(&mut s, "photo.plan", lift(json!({"whole": true})));
     assert!(ids(&v["rehearsal"]["findings"]).contains(&"light-flattened"), "{}", v["rehearsal"]);
     // Selective: a region of the face, gently.
-    let v = run(&mut s, "photo.plan", json!({"intention": "see the eyes", "operations": [{"id": "eyes", "purpose": "a little light on the eyes", "kind": "exposure", "params": {"exposure": 0.3}, "mask": {"ellipse": [95, 60, 50, 24], "feather": 10}, "target": "face"}]}));
+    let v = run(
+        &mut s,
+        "photo.plan",
+        json!({"intention": "see the eyes", "operations": [{"id": "eyes", "purpose": "a little light on the eyes", "kind": "exposure", "params": {"exposure": 0.3}, "mask": {"ellipse": [95, 60, 50, 24], "feather": 10}, "target": "face"}]}),
+    );
     let found = v["rehearsal"]["findings"].as_array().unwrap();
     assert!(!found.iter().any(|f| f["weight"] == "conflict"), "{found:?}");
     assert!(v["rehearsal"]["masks"][0]["mask"]["coveragePercent"].as_f64().unwrap() < 10.0, "a region, not the frame");
     // Cooling the face takes its warmth.
-    let v = run(&mut s, "photo.plan", json!({"intention": "neutral", "operations": [{"id": "cool", "purpose": "neutral", "kind": "colorBalance", "params": {"midtones": [-60, 0, 80]}}]}));
+    let v = run(
+        &mut s,
+        "photo.plan",
+        json!({"intention": "neutral", "operations": [{"id": "cool", "purpose": "neutral", "kind": "colorBalance", "params": {"midtones": [-60, 0, 80]}}]}),
+    );
     assert!(ids(&v["rehearsal"]["findings"]).contains(&"warmth-lost"));
 }
 
@@ -214,17 +231,36 @@ fn a_silhouette_and_a_sunset_are_not_faults() {
     let mut s = paint(8, silhouette);
     let v = begin(&mut s, json!({"request": "keep the mood", "accept": ["silhouette", "darkness"]}));
     assert!(v["next"].as_array().unwrap().iter().all(|n| !n.as_str().unwrap().to_lowercase().contains("shadow")), "nothing proposes to open the shadows");
-    assert!(v.to_string().contains("silhouette is for a viewer to say") || v["picture"]["readings"].as_array().unwrap().iter().all(|r| !r.as_str().unwrap().contains("underexposed and")));
-    run(&mut s, "photo.annotate", json!({"elements": [
+    assert!(
+        v.to_string().contains("silhouette is for a viewer to say")
+            || v["picture"]["readings"].as_array().unwrap().iter().all(|r| !r.as_str().unwrap().contains("underexposed and"))
+    );
+    run(
+        &mut s,
+        "photo.annotate",
+        json!({"elements": [
         {"id": "figure", "role": "subject", "area": {"box": [100, 50, 40, 80]}, "protect": ["darkness"]},
-        {"id": "sky", "role": "light", "area": {"box": [0, 0, 240, 50]}, "protect": ["warmth"]}]}));
-    let v = run(&mut s, "photo.plan", json!({"intention": "x", "operations": [{"id": "open", "purpose": "open shadows", "kind": "levels", "params": {"outBlack": 60}}]}));
+        {"id": "sky", "role": "light", "area": {"box": [0, 0, 240, 50]}, "protect": ["warmth"]}]}),
+    );
+    let v = run(
+        &mut s,
+        "photo.plan",
+        json!({"intention": "x", "operations": [{"id": "open", "purpose": "open shadows", "kind": "levels", "params": {"outBlack": 60}}]}),
+    );
     let f = v["rehearsal"]["findings"].as_array().unwrap().clone();
     assert!(f.iter().any(|f| f["id"] == "darkness-opened" && f["weight"] == "conflict"), "{f:?}");
-    let v = run(&mut s, "photo.plan", json!({"intention": "x", "operations": [{"id": "neutral", "purpose": "neutral white", "kind": "colorBalance", "params": {"midtones": [-70, 0, 90], "highlights": [-40, 0, 60]}}]}));
+    let v = run(
+        &mut s,
+        "photo.plan",
+        json!({"intention": "x", "operations": [{"id": "neutral", "purpose": "neutral white", "kind": "colorBalance", "params": {"midtones": [-70, 0, 90], "highlights": [-40, 0, 60]}}]}),
+    );
     assert!(ids(&v["rehearsal"]["findings"]).contains(&"warmth-lost"));
     // Deepening the black is what was accepted, and is reported so.
-    let v = run(&mut s, "photo.plan", json!({"intention": "x", "operations": [{"id": "deep", "purpose": "a clear shape", "kind": "levels", "params": {"inBlack": 20}}]}));
+    let v = run(
+        &mut s,
+        "photo.plan",
+        json!({"intention": "x", "operations": [{"id": "deep", "purpose": "a clear shape", "kind": "levels", "params": {"inBlack": 20}}]}),
+    );
     let f = v["rehearsal"]["findings"].as_array().unwrap().iter().find(|f| f["id"] == "new-black").cloned().unwrap();
     assert_eq!(f["weight"], "accepted");
 }
@@ -297,12 +333,20 @@ fn a_distraction_is_quietened_without_harming_the_same_colour_elsewhere() {
     let mut s = paint(8, scene);
     let before = pixels(&s);
     begin(&mut s, json!({"request": "the sign distracts"}));
-    run(&mut s, "photo.annotate", json!({"elements": [
+    run(
+        &mut s,
+        "photo.annotate",
+        json!({"elements": [
         {"id": "sign", "role": "distraction", "area": {"box": [185, 20, 40, 30]}},
-        {"id": "person", "role": "subject", "area": [{"ellipse": [90, 40, 40, 50]}, {"box": [90, 90, 40, 20]}], "protect": ["color", "identity"]}]}));
-    let v = run(&mut s, "photo.plan", json!({"intention": "eyes stay with the person", "operations": [
+        {"id": "person", "role": "subject", "area": [{"ellipse": [90, 40, 40, 50]}, {"box": [90, 90, 40, 20]}], "protect": ["color", "identity"]}]}),
+    );
+    let v = run(
+        &mut s,
+        "photo.plan",
+        json!({"intention": "eyes stay with the person", "operations": [
         {"id": "sign-quiet", "purpose": "the sign stops shouting", "kind": "hueSaturation", "params": {"saturation": -80, "lightness": -25}, "target": "sign",
-         "mask": {"all": [{"element": "sign", "grow": 4}, {"color": {"at": [205, 35]}, "range": 50}], "feather": 1}}]}));
+         "mask": {"all": [{"element": "sign", "grow": 4}, {"color": {"at": [205, 35]}, "range": 50}], "feather": 1}}]}),
+    );
     assert!(v["warnings"].as_array().unwrap().is_empty(), "{}", v["warnings"]);
     run(&mut s, "photo.apply", json!({}));
     let after = pixels(&s);
@@ -335,9 +379,13 @@ fn a_correction_about_skin_revises_only_the_skin_treatment() {
     let doc = s.active().unwrap().doc.clone();
     let warm = doc.layers[1].clone();
     let raw = original(&s);
-    let v = run(&mut s, "photo.revise", json!({
+    let v = run(
+        &mut s,
+        "photo.revise",
+        json!({
         "said": "Ảnh đẹp nhưng da hơi giả, giữ màu như vậy và trả lại texture da tự nhiên.", "because": "keep the colour, give the skin its texture back",
-        "changes": [{"operation": "smooth-skin", "strength": 0.15}]}));
+        "changes": [{"operation": "smooth-skin", "strength": 0.15}]}),
+    );
     assert_eq!(v["untouched"], json!(["warm-tone"]));
     let doc = s.active().unwrap().doc.clone();
     assert_eq!(doc.layers[1], warm, "the colour is exactly as it was");
@@ -349,7 +397,11 @@ fn a_correction_about_skin_revises_only_the_skin_treatment() {
     let v = run(&mut s, "photo.status", json!({}));
     assert_eq!(v["brief"]["said"][0]["understood"], "keep the colour, give the skin its texture back");
     // Whitening is told, whoever asks for it.
-    let v = run(&mut s, "photo.plan", json!({"intention": "x", "operations": [{"id": "white", "purpose": "whiter skin", "kind": "hueSaturation", "params": {"saturation": -35, "lightness": 25}, "mask": {"element": "face"}}]}));
+    let v = run(
+        &mut s,
+        "photo.plan",
+        json!({"intention": "x", "operations": [{"id": "white", "purpose": "whiter skin", "kind": "hueSaturation", "params": {"saturation": -35, "lightness": 25}, "mask": {"element": "face"}}]}),
+    );
     assert!(ids(&v["rehearsal"]["findings"]).contains(&"skin-lightened"), "{}", v["rehearsal"]["findings"]);
 }
 
@@ -359,8 +411,12 @@ fn product_colour_is_held_within_its_tolerance() {
     let mut s = paint(8, |x, y| if in_ellipse(x, y, [80.0, 40.0, 80.0, 80.0]) { [0.1, 0.45, 0.4] } else { [0.8 - x as f32 / 1200.0, 0.8, 0.82] });
     begin(&mut s, json!({"request": "clean shop picture", "genre": "product"}));
     run(&mut s, "photo.annotate", json!({"elements": [{"id": "cup", "role": "subject", "area": {"ellipse": [80, 40, 80, 80]}, "protect": ["color"]}]}));
-    let v = run(&mut s, "photo.plan", json!({"intention": "a calm white ground", "operations": [
-        {"id": "ground", "purpose": "a lighter ground", "kind": "curves", "params": {"points": [[0, 0], [178, 217], [255, 255]]}, "mask": {"element": "cup", "grow": 3, "invert": true, "feather": 1}}]}));
+    let v = run(
+        &mut s,
+        "photo.plan",
+        json!({"intention": "a calm white ground", "operations": [
+        {"id": "ground", "purpose": "a lighter ground", "kind": "curves", "params": {"points": [[0, 0], [178, 217], [255, 255]]}, "mask": {"element": "cup", "grow": 3, "invert": true, "feather": 1}}]}),
+    );
     assert!(!ids(&v["rehearsal"]["findings"]).contains(&"color-changed"));
     run(&mut s, "photo.apply", json!({}));
     run(&mut s, "photo.view", json!({}));
@@ -375,17 +431,25 @@ fn three_intentions_give_three_different_pictures() {
     let mut s = paint(8, window);
     let before = pixels(&s);
     begin(&mut s, json!({"request": "show me", "experience": "showMe"}));
-    let v = run(&mut s, "photo.explore", json!({"directions": [
-        {"name": "Quiet", "intention": "the room falls silent", "operations": [{"id": "dark", "purpose": "less room", "kind": "exposure", "params": {"exposure": -0.8}, "mask": {"ellipse": FACE, "feather": 20, "invert": true}}]},
-        {"name": "Form", "intention": "only light and shape", "operations": [{"id": "bw", "purpose": "without colour", "kind": "blackWhite", "params": {"reds": 60, "yellows": 80}}]},
-        {"name": "Morning", "intention": "a light day", "operations": [{"id": "open", "purpose": "more air", "kind": "curves", "params": {"points": [[0, 13], [102, 140], [255, 255]]}}]},
-    ]}));
+    let v = run(
+        &mut s,
+        "photo.explore",
+        json!({"directions": [
+            {"name": "Quiet", "intention": "the room falls silent", "operations": [{"id": "dark", "purpose": "less room", "kind": "exposure", "params": {"exposure": -0.8}, "mask": {"ellipse": FACE, "feather": 20, "invert": true}}]},
+            {"name": "Form", "intention": "only light and shape", "operations": [{"id": "bw", "purpose": "without colour", "kind": "blackWhite", "params": {"reds": 60, "yellows": 80}}]},
+            {"name": "Morning", "intention": "a light day", "operations": [{"id": "open", "purpose": "more air", "kind": "curves", "params": {"points": [[0, 13], [102, 140], [255, 255]]}}]},
+        ]}),
+    );
     assert_eq!(v["directions"].as_array().unwrap().len(), 3);
     assert_eq!(v["tooAlike"], json!([]));
     assert_eq!(pixels(&s), before, "exploring changes nothing");
     assert!(!v.to_string().contains("score") && !v.to_string().contains("\"best\""));
     assert!(decode(&v).dimensions().0 > 480);
-    let v = run(&mut s, "photo.plan", json!({"direction": "d2", "operations": [{"id": "deep", "purpose": "a firm black", "kind": "levels", "params": {"inBlack": 12}}]}));
+    let v = run(
+        &mut s,
+        "photo.plan",
+        json!({"direction": "d2", "operations": [{"id": "deep", "purpose": "a firm black", "kind": "levels", "params": {"inBlack": 12}}]}),
+    );
     assert_eq!(v["operations"].as_array().unwrap().len(), 2, "a direction can be taken over and added to");
     // Two names for one thing are noticed.
     let same = |n: &str| json!({"name": n, "intention": n, "operations": [{"id": "a", "purpose": "x", "kind": "exposure", "params": {"exposure": 0.5}}]});
@@ -402,7 +466,11 @@ fn a_good_original_may_stay_as_it_is() {
     assert_eq!(v["compared"], Value::Null);
     assert_eq!(v["findings"], json!([]));
     // An edit nobody can see is called that.
-    let v = run(&mut s, "photo.plan", json!({"intention": "x", "operations": [{"id": "tiny", "purpose": "a breath more light", "kind": "exposure", "params": {"exposure": 0.005}}]}));
+    let v = run(
+        &mut s,
+        "photo.plan",
+        json!({"intention": "x", "operations": [{"id": "tiny", "purpose": "a breath more light", "kind": "exposure", "params": {"exposure": 0.005}}]}),
+    );
     assert!(ids(&v["rehearsal"]["findings"]).contains(&"barely-visible"));
     assert!(fails(&mut s, "photo.finish", json!({"outcome": "delivered", "summary": "x"})).contains("photo.view"));
     run(&mut s, "photo.view", json!({}));
@@ -414,9 +482,11 @@ fn a_good_original_may_stay_as_it_is() {
 #[test]
 fn a_series_is_grouped_by_light_and_not_levelled() {
     let mut s = Session::new();
-    let room = |k: f32, warm: f32| move |x: u32, y: u32| {
-        let v = (0.3 + 0.4 * (x as f32 / W as f32) + grain(x, y) * 0.05) * k;
-        [v * (1.0 + warm), v, v * (1.0 - warm)]
+    let room = |k: f32, warm: f32| {
+        move |x: u32, y: u32| {
+            let v = (0.3 + 0.4 * (x as f32 / W as f32) + grain(x, y) * 0.05) * k;
+            [v * (1.0 + warm), v, v * (1.0 - warm)]
+        }
     };
     add(&mut s, "noon 1", 8, room(1.2, 0.0));
     add(&mut s, "noon 2", 8, room(1.15, 0.01));
@@ -469,8 +539,12 @@ fn mask_spill_is_shown_and_tightened() {
     let mut s = paint(8, window);
     begin(&mut s, json!({"request": "x"}));
     face_marked(&mut s, json!(["light"]));
-    let v = run(&mut s, "photo.plan", json!({"intention": "x", "operations": [
-        {"id": "lift", "purpose": "light on the face", "kind": "exposure", "params": {"exposure": 0.5}, "mask": {"box": [60, 10, 130, 140]}, "target": "face"}]}));
+    let v = run(
+        &mut s,
+        "photo.plan",
+        json!({"intention": "x", "operations": [
+        {"id": "lift", "purpose": "light on the face", "kind": "exposure", "params": {"exposure": 0.5}, "mask": {"box": [60, 10, 130, 140]}, "target": "face"}]}),
+    );
     let w = v["warnings"].to_string();
     assert!(w.contains("outside `face`") && w.contains("hard edge"), "{w}");
     assert!(ids(&v["rehearsal"]["findings"]).contains(&"mask-edge"));
@@ -491,7 +565,11 @@ fn without_vision_nothing_is_said_to_be_seen() {
     let v = begin(&mut s, json!({"request": "x", "vision": false}));
     assert!(v["next"][0].as_str().unwrap().contains("withoutVision"));
     assert!(fails(&mut s, "photo.annotate", json!({"observations": [{"text": "a smiling woman"}]})).contains("vision"));
-    run(&mut s, "photo.annotate", json!({"observations": [{"text": "brighter towards the left", "basis": "measured: light"}, {"text": "the person says it is their aunt", "kind": "interpretation"}]}));
+    run(
+        &mut s,
+        "photo.annotate",
+        json!({"observations": [{"text": "brighter towards the left", "basis": "measured: light"}, {"text": "the person says it is their aunt", "kind": "interpretation"}]}),
+    );
     run(&mut s, "photo.plan", json!({"intention": "x", "operations": [{"id": "a", "purpose": "b", "kind": "exposure", "params": {"exposure": 0.3}}]}));
     run(&mut s, "photo.apply", json!({}));
     assert!(fails(&mut s, "photo.review", json!({"verdicts": [{"by": "colorist", "words": "lovely", "keep": true}]})).contains("eyes"));
@@ -510,7 +588,11 @@ fn a_failing_step_takes_everything_back() {
     let e = fails(&mut s, "photo.plan", json!({"intention": "x", "operations": bad_step}));
     assert!(e.contains("operation `c`"), "{e}");
     // Force the failure at apply: the record is changed so that a checked plan no longer runs.
-    run(&mut s, "photo.plan", json!({"intention": "x", "operations": [{"id": "a", "purpose": "b", "kind": "exposure", "params": {"exposure": 0.3}}, {"id": "c", "purpose": "d", "kind": "exposure", "params": {"exposure": 0.1}}]}));
+    run(
+        &mut s,
+        "photo.plan",
+        json!({"intention": "x", "operations": [{"id": "a", "purpose": "b", "kind": "exposure", "params": {"exposure": 0.3}}, {"id": "c", "purpose": "d", "kind": "exposure", "params": {"exposure": 0.1}}]}),
+    );
     let mut r = record::need(&s, "test").unwrap();
     r.plans[0].operations[1].kind = "filter".into();
     r.plans[0].operations[1].params = json!({"filter": "filter.blur.gaussianBlur", "radius": "wide"});
@@ -534,8 +616,12 @@ fn deep_and_wide_gamut_documents_are_developed_in_their_own_numbers() {
         let raw = original(&s);
         begin(&mut s, json!({"request": "x"}));
         face_marked(&mut s, json!(["light"]));
-        run(&mut s, "photo.plan", json!({"intention": "x", "operations": [
-            {"id": "a", "purpose": "b", "kind": "exposure", "params": {"exposure": 0.3}, "mask": {"all": [{"element": "face", "feather": 5}, {"light": [20, 80]}]}}]}));
+        run(
+            &mut s,
+            "photo.plan",
+            json!({"intention": "x", "operations": [
+            {"id": "a", "purpose": "b", "kind": "exposure", "params": {"exposure": 0.3}, "mask": {"all": [{"element": "face", "feather": 5}, {"light": [20, 80]}]}}]}),
+        );
         run(&mut s, "photo.apply", json!({}));
         assert_eq!(s.active().unwrap().doc.pixel_format(), format);
         assert_eq!(original(&s), raw, "{depth} bit");
@@ -570,9 +656,13 @@ fn a_crop_moves_every_recorded_place_and_can_be_taken_back() {
         assert!(v["frames"].as_array().unwrap().len() > 2, "{v}");
         assert!(v["frames"].as_array().unwrap().iter().skip(1).all(|f| f["keeps"] == json!(["face"])));
         let before = pixels(&s);
-        run(&mut s, "photo.plan", json!({"intention": "x", "operations": [
+        run(
+            &mut s,
+            "photo.plan",
+            json!({"intention": "x", "operations": [
             {"id": "lift", "purpose": "b", "kind": "exposure", "params": {"exposure": 0.5}, "mask": {"element": "face"}},
-            {"id": "crop", "purpose": "closer", "kind": "crop", "params": {"x": 60, "y": 20, "width": 120, "height": 120, "angle": angle}}]}));
+            {"id": "crop", "purpose": "closer", "kind": "crop", "params": {"x": 60, "y": 20, "width": 120, "height": 120, "angle": angle}}]}),
+        );
         run(&mut s, "photo.apply", json!({}));
         assert_eq!(s.active().unwrap().doc.size.width, 120);
         // The place of the face, on the new canvas, is where the face is.
@@ -580,7 +670,8 @@ fn a_crop_moves_every_recorded_place_and_can_be_taken_back() {
         let r = record::need(&s, "test").unwrap();
         let m = mask::element_on("test", &s, &s.active().unwrap().doc, &r, r.element("face").unwrap(), &shot).unwrap();
         let bright = |inside: bool| {
-            let v: Vec<f32> = shot.lab.iter().zip(&m).enumerate().filter(|(i, (_, m))| (**m > 0.5) == inside && i % 120 < 118).map(|(_, (l, _))| l[1].hypot(l[2])).collect();
+            let v: Vec<f32> =
+                shot.lab.iter().zip(&m).enumerate().filter(|(i, (_, m))| (**m > 0.5) == inside && i % 120 < 118).map(|(_, (l, _))| l[1].hypot(l[2])).collect();
             v.iter().sum::<f32>() / v.len() as f32
         };
         assert!(bright(true) > bright(false) * 2.5, "angle {angle}: {} {}", bright(true), bright(false));
@@ -601,9 +692,13 @@ fn cleanup_works_on_its_own_layer_below_the_adjustments() {
     let mut s = paint(8, |x, y| if in_ellipse(x, y, [40.0, 40.0, 10.0, 10.0]) { [0.1, 0.1, 0.1] } else { [0.6, 0.62 + grain(x, y) * 0.02, 0.7] });
     let raw = original(&s);
     begin(&mut s, json!({"request": "remove the spot"}));
-    run(&mut s, "photo.plan", json!({"intention": "a clean sky", "operations": [
+    run(
+        &mut s,
+        "photo.plan",
+        json!({"intention": "a clean sky", "operations": [
         {"id": "spot", "purpose": "the spot goes", "kind": "cleanup", "params": {"points": [[45, 45]], "size": 18}},
-        {"id": "deeper", "purpose": "a deeper sky", "kind": "exposure", "params": {"exposure": -0.3}}]}));
+        {"id": "deeper", "purpose": "a deeper sky", "kind": "exposure", "params": {"exposure": -0.3}}]}),
+    );
     run(&mut s, "photo.apply", json!({}));
     assert_eq!(original(&s), raw);
     let px = pixels(&s);
@@ -611,8 +706,12 @@ fn cleanup_works_on_its_own_layer_below_the_adjustments() {
     assert!((spot - sky).abs() < 0.03, "{spot} {sky}");
     run(&mut s, "photo.revise", json!({"changes": [{"operation": "spot", "remove": true}]}));
     assert!(light(mean(&pixels(&s), [42, 42, 6, 6])) < 0.2, "the spot is back: nothing was destroyed");
-    let e = fails(&mut s, "photo.plan", json!({"intention": "x", "operations": [
-        {"id": "a", "purpose": "b", "kind": "exposure", "params": {"exposure": 1}}, {"id": "b", "purpose": "b", "kind": "cleanup", "params": {"points": [[1, 1]]}}]}));
+    let e = fails(
+        &mut s,
+        "photo.plan",
+        json!({"intention": "x", "operations": [
+        {"id": "a", "purpose": "b", "kind": "exposure", "params": {"exposure": 1}}, {"id": "b", "purpose": "b", "kind": "cleanup", "params": {"points": [[1, 1]]}}]}),
+    );
     assert!(e.contains("before tone"));
 }
 
@@ -630,7 +729,11 @@ fn a_revision_can_add_restore_group_and_take_everything_down() {
     assert!(doc.layers[1].children().unwrap().iter().all(|l| (l.opacity - 0.5).abs() < 1e-3));
     run(&mut s, "photo.revise", json!({"changes": [{"operation": "a", "remove": true}, {"operation": "b", "remove": true}]}));
     assert_eq!(layers(&s), 1, "an emptied group goes too");
-    run(&mut s, "photo.revise", json!({"changes": [{"operation": "a", "restore": true, "params": {"exposure": 0.2}}], "add": [{"id": "c", "purpose": "c", "kind": "vibrance", "params": {"vibrance": 10}}]}));
+    run(
+        &mut s,
+        "photo.revise",
+        json!({"changes": [{"operation": "a", "restore": true, "params": {"exposure": 0.2}}], "add": [{"id": "c", "purpose": "c", "kind": "vibrance", "params": {"vibrance": 10}}]}),
+    );
     assert_eq!(layers(&s), 3);
     // Each was one step.
     for n in [1, 2, 2, 1] {
@@ -684,7 +787,11 @@ fn taste_is_remembered_only_with_a_yes_and_can_be_taken_away() {
     let e = json!({"id": "warm", "likes": "warm evenings stay warm", "source": "said", "words": "đừng làm lạnh hoàng hôn"});
     assert!(fails(&mut s, "photo.taste", json!({"action": "remember", "entry": e})).contains("yes"));
     run(&mut s, "photo.taste", json!({"action": "remember", "entry": e, "agreed": true}));
-    run(&mut s, "photo.taste", json!({"action": "remember", "agreed": true, "entry": {"id": "job", "likes": "white ground", "source": "chose", "scope": "project", "genre": "product"}}));
+    run(
+        &mut s,
+        "photo.taste",
+        json!({"action": "remember", "agreed": true, "entry": {"id": "job", "likes": "white ground", "source": "chose", "scope": "project", "genre": "product"}}),
+    );
     let v = run(&mut s, "photo.taste", json!({"action": "export"}));
     assert_eq!(v["profile"]["entries"].as_array().unwrap().len(), 1, "project entries stay out");
     add(&mut s, "p", 8, window);
@@ -732,7 +839,11 @@ fn looking_changes_nothing() {
     let mut s = paint(8, window);
     begin(&mut s, json!({"request": "x"}));
     face_marked(&mut s, json!(["light"]));
-    run(&mut s, "photo.plan", json!({"intention": "x", "operations": [{"id": "a", "purpose": "b", "kind": "exposure", "params": {"exposure": 0.3}, "mask": {"light": [0, 50]}}]}));
+    run(
+        &mut s,
+        "photo.plan",
+        json!({"intention": "x", "operations": [{"id": "a", "purpose": "b", "kind": "exposure", "params": {"exposure": 0.3}, "mask": {"light": [0, 50]}}]}),
+    );
     run(&mut s, "photo.apply", json!({}));
     let st = s.active().unwrap();
     let (doc, revision, past) = (st.doc.clone(), st.revision, st.history.past_len());
@@ -790,16 +901,24 @@ fn wrong_parameters_are_errors_that_help() {
 /// and was not reported, and a filter without a mask was called a mask's edge.
 #[test]
 fn a_box_that_glows_on_a_plain_sky_is_reported_and_not_an_unmasked_change() {
-    let mut s = paint(8, |x, y| if (112..128).contains(&x) && y > 40 { [0.8, 0.78, 0.7] } else { [0.13, 0.18, 0.3].map(|v| v + y as f32 * 0.0003 + grain(x, y) * 0.004) });
+    let mut s =
+        paint(
+            8,
+            |x, y| if (112..128).contains(&x) && y > 40 { [0.8, 0.78, 0.7] } else { [0.13, 0.18, 0.3].map(|v| v + y as f32 * 0.0003 + grain(x, y) * 0.004) },
+        );
     run(&mut s, "photo.begin", json!({"request": "make this beautiful"}));
     run(&mut s, "photo.annotate", json!({"elements": [{"id": "rocket", "role": "subject", "area": {"box": [96, 30, 48, 130]}}]}));
     let one = |name: &str, op: Value| json!({"name": name, "intention": name, "operations": [op]});
     let curve = json!({"points": [[0, 0], [100, 140], [255, 255]]});
-    let v = run(&mut s, "photo.explore", json!({"directions": [
+    let v = run(
+        &mut s,
+        "photo.explore",
+        json!({"directions": [
         one("box", json!({"id": "a", "purpose": "light", "kind": "curves", "params": curve, "mask": {"element": "rocket", "feather": 2}})),
         one("fitted", json!({"id": "a", "purpose": "light", "kind": "curves", "params": curve, "mask": {"all": [{"element": "rocket"}, {"light": [50, 100]}]}})),
         one("clarity", json!({"id": "a", "purpose": "crisp", "kind": "filter", "params": {"filter": "filter.sharpen.unsharpMask", "amount": 200, "radius": 6, "threshold": 0}})),
-        {"name": "as it is", "intention": "nothing", "operations": []}]}));
+        {"name": "as it is", "intention": "nothing", "operations": []}]}),
+    );
     let ids = |i: usize| -> Vec<&str> { v["directions"][i]["findings"].as_array().unwrap().iter().filter_map(|f| f["id"].as_str()).collect() };
     assert!(ids(0).contains(&"mask-edge"), "{v}");
     assert!(!ids(1).contains(&"mask-edge"), "{v}");
@@ -815,12 +934,32 @@ fn a_tone_curve_is_not_called_smoothing_and_black_and_white_is_not_called_too_mu
     run(&mut s, "photo.begin", json!({"request": "a timeless portrait"}));
     run(&mut s, "photo.annotate", json!({"elements": [{"id": "face", "role": "subject", "area": {"ellipse": FACE}, "protect": ["identity", "texture"]}]}));
     let one = |name: &str, op: Value| json!({"name": name, "intention": name, "operations": [op]});
-    let v = run(&mut s, "photo.explore", json!({"directions": [
+    let v = run(
+        &mut s,
+        "photo.explore",
+        json!({"directions": [
         one("softer light", json!({"id": "a", "purpose": "ease the bright side", "kind": "curves", "params": {"points": [[0, 40], [255, 225]]}})),
         one("monochrome", json!({"id": "a", "purpose": "only light", "kind": "blackWhite", "params": {"reds": 60}})),
-        one("smoothed", json!({"id": "a", "purpose": "smooth", "kind": "filter", "params": {"filter": "filter.blur.gaussianBlur", "radius": 2}}))]}));
+        one("smoothed", json!({"id": "a", "purpose": "smooth", "kind": "filter", "params": {"filter": "filter.blur.gaussianBlur", "radius": 2}}))]}),
+    );
     let ids = |i: usize| -> Vec<&str> { v["directions"][i]["findings"].as_array().unwrap().iter().filter_map(|f| f["id"].as_str()).collect() };
     assert!(!ids(0).iter().any(|f| ["identity-smoothed", "texture-changed", "less-texture"].contains(f)), "{v}");
     assert!(!ids(1).contains(&"far-from-original"), "{v}");
     assert!(ids(2).contains(&"identity-smoothed"), "{v}");
+}
+
+/// Found with photographs: “sky” took in the lake, and “subject” left out the helmet, silently.
+#[test]
+fn a_guessed_mask_says_that_it_is_a_guess() {
+    let mut s = paint(8, window);
+    run(&mut s, "photo.begin", json!({"request": "brighter"}));
+    let warned = |v: &Value| v["mask"]["warnings"].to_string().contains("guesses");
+    let drawn = run(&mut s, "photo.view", json!({"show": "mask", "mask": {"ellipse": FACE}}));
+    assert!(!warned(&drawn), "{}", drawn["mask"]);
+    for guess in ["subject", "sky"] {
+        // The selection may also find nothing here, which is an error of its own.
+        if let Ok(v) = s.execute("photo.view", json!({"show": "mask", "mask": {guess: true}})) {
+            assert!(warned(&v), "{guess}: {}", v["mask"]);
+        }
+    }
 }

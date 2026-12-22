@@ -36,15 +36,39 @@ pub(crate) fn genre_json(g: &Genre) -> Value {
 }
 
 const WORKFLOW: &[(&str, &str)] = &[
-    ("begin", "photo.begin with the person's own words. Say what they said (`stated`) and what you assume (`assumed`). Ask only when the answer would change the picture and can't be seen."),
-    ("look", "photo.view: the whole picture, first for what it is, not for faults. Then the seeing.view views (luminance, masses, shapes, lines, color) and full-size regions of what matters. photo.measure gives numbers to check an impression, not to replace it."),
-    ("note", "photo.annotate: what you saw (observed) apart from what you make of it (interpretation), with places. Name the subject, the light, what supports, what distracts, and what must be protected (light, warmth, color, texture, identity, darkness, content, highlights)."),
-    ("choose", "Decide what the picture should do for its viewer that it does not do yet. If nothing: photo.finish noEdit. If several readings are good, photo.explore shows them side by side; it does not rank them."),
-    ("plan", "photo.plan: as few operations as possible, each with a purpose. Global before local, light before colour, colour before detail; cleanup first, crop last. It is rehearsed on a copy and checked."),
+    (
+        "begin",
+        "photo.begin with the person's own words. Say what they said (`stated`) and what you assume (`assumed`). Ask only when the answer would change the picture and can't be seen.",
+    ),
+    (
+        "look",
+        "photo.view: the whole picture, first for what it is, not for faults. Then the seeing.view views (luminance, masses, shapes, lines, color) and full-size regions of what matters. photo.measure gives numbers to check an impression, not to replace it.",
+    ),
+    (
+        "note",
+        "photo.annotate: what you saw (observed) apart from what you make of it (interpretation), with places. Name the subject, the light, what supports, what distracts, and what must be protected (light, warmth, color, texture, identity, darkness, content, highlights).",
+    ),
+    (
+        "choose",
+        "Decide what the picture should do for its viewer that it does not do yet. If nothing: photo.finish noEdit. If several readings are good, photo.explore shows them side by side; it does not rank them.",
+    ),
+    (
+        "plan",
+        "photo.plan: as few operations as possible, each with a purpose. Global before local, light before colour, colour before detail; cleanup first, crop last. It is rehearsed on a copy and checked.",
+    ),
     ("apply", "photo.view {\"show\":\"plan\"}, then photo.apply with expectRevision: real layers, one undo step, original untouched."),
-    ("look again", "photo.view {\"show\":\"compare\"}, whole and then close up on every protected element. photo.review lists measured reasons to look and the questions to answer."),
-    ("revise", "photo.revise changes only what is named. First try less: which operation would nobody miss? Two or three rounds are usual; if the last round made no clear difference, stop."),
-    ("finish", "photo.finish, save the .pcraft master under a new name, export a flat copy, open it again and photo.check it. Tell the person in their words what changed, what was kept, and what they can ask next."),
+    (
+        "look again",
+        "photo.view {\"show\":\"compare\"}, whole and then close up on every protected element. photo.review lists measured reasons to look and the questions to answer.",
+    ),
+    (
+        "revise",
+        "photo.revise changes only what is named. First try less: which operation would nobody miss? Two or three rounds are usual; if the last round made no clear difference, stop.",
+    ),
+    (
+        "finish",
+        "photo.finish, save the .pcraft master under a new name, export a flat copy, open it again and photo.check it. Tell the person in their words what changed, what was kept, and what they can ask next.",
+    ),
 ];
 
 const PRINCIPLES: &[&str] = &[
@@ -61,31 +85,125 @@ const PRINCIPLES: &[&str] = &[
 
 /// Before a decision, the questions to answer.
 const DECISIONS: &[(&str, &[&str])] = &[
-    ("editing", &["What is the picture about, in one sentence?", "What already works and must survive?", "What would this person miss if it were gone?", "Does it need editing at all, or only one thing?"]),
-    ("cropping", &["What does the edge do now: hold, distract, or let the picture breathe?", "What is lost: place, scale, a relation, pixels for the final size?", "Is the space empty, or is it silence?", "Does it cut a hand, a foot, a gaze?"]),
-    ("exposure", &["Is it too dark, or is it a dark picture?", "Where is the light meant to be strongest?", "Which highlight must hold detail, and which may be white?", "What does an even lift do to the direction of light?"]),
-    ("white balance", &["Is this a cast, or the colour of the light that was there?", "What would a neutral version take away (sunset, candle, shade, stage)?", "Is there something neutral in the same light, and does skin agree?", "Is the light mixed, so that one correction can't be right everywhere?"]),
+    (
+        "editing",
+        &[
+            "What is the picture about, in one sentence?",
+            "What already works and must survive?",
+            "What would this person miss if it were gone?",
+            "Does it need editing at all, or only one thing?",
+        ],
+    ),
+    (
+        "cropping",
+        &[
+            "What does the edge do now: hold, distract, or let the picture breathe?",
+            "What is lost: place, scale, a relation, pixels for the final size?",
+            "Is the space empty, or is it silence?",
+            "Does it cut a hand, a foot, a gaze?",
+        ],
+    ),
+    (
+        "exposure",
+        &[
+            "Is it too dark, or is it a dark picture?",
+            "Where is the light meant to be strongest?",
+            "Which highlight must hold detail, and which may be white?",
+            "What does an even lift do to the direction of light?",
+        ],
+    ),
+    (
+        "white balance",
+        &[
+            "Is this a cast, or the colour of the light that was there?",
+            "What would a neutral version take away (sunset, candle, shade, stage)?",
+            "Is there something neutral in the same light, and does skin agree?",
+            "Is the light mixed, so that one correction can't be right everywhere?",
+        ],
+    ),
     ("saturation", &["Which one colour should speak?", "Would quietening the others do more than raising this one?", "What happens to skin?"]),
-    ("retouching a person", &["Did they ask, and for what exactly?", "Is it passing (a spot) or theirs (a scar, a line, a mole)?", "At full size, is skin still skin?", "Would they recognise themselves, and would their friends notice an edit?"]),
-    ("sharpness", &["Is it soft by mistake, by movement, or by choice?", "Is there real detail to bring out, or only noise and edges?", "At which size will it be seen?"]),
-    ("blur", &["What should lose attention, and does it stand behind the subject?", "Would darker or calmer do it more honestly than blurred?", "Do edges and depth stay believable?"]),
-    ("finishing", &["Did I look at the whole and at full size since the last change?", "Which operation could go without anyone missing it?", "Does it look like a good photograph or like an edited one?", "Did I do what they asked, in their words?"]),
+    (
+        "retouching a person",
+        &[
+            "Did they ask, and for what exactly?",
+            "Is it passing (a spot) or theirs (a scar, a line, a mole)?",
+            "At full size, is skin still skin?",
+            "Would they recognise themselves, and would their friends notice an edit?",
+        ],
+    ),
+    (
+        "sharpness",
+        &["Is it soft by mistake, by movement, or by choice?", "Is there real detail to bring out, or only noise and edges?", "At which size will it be seen?"],
+    ),
+    (
+        "blur",
+        &[
+            "What should lose attention, and does it stand behind the subject?",
+            "Would darker or calmer do it more honestly than blurred?",
+            "Do edges and depth stay believable?",
+        ],
+    ),
+    (
+        "finishing",
+        &[
+            "Did I look at the whole and at full size since the last change?",
+            "Which operation could go without anyone missing it?",
+            "Does it look like a good photograph or like an edited one?",
+            "Did I do what they asked, in their words?",
+        ],
+    ),
 ];
 
 /// Everyday requests: what they usually mean, and what not to do.
 const PHRASES: &[(&str, &str, &str)] = &[
-    ("Make this beautiful. / Làm ảnh này đẹp lên giúp mình.", "They trust you to look. Find what the picture is about and help that; often light, one distraction, a calmer colour.", "Do not turn everything up."),
-    ("Make it pop. / Cho ảnh nổi bật hơn.", "Clearer separation of the subject from the rest: tone first, then one colour.", "Not saturation and clarity over the whole frame."),
+    (
+        "Make this beautiful. / Làm ảnh này đẹp lên giúp mình.",
+        "They trust you to look. Find what the picture is about and help that; often light, one distraction, a calmer colour.",
+        "Do not turn everything up.",
+    ),
+    (
+        "Make it pop. / Cho ảnh nổi bật hơn.",
+        "Clearer separation of the subject from the rest: tone first, then one colour.",
+        "Not saturation and clarity over the whole frame.",
+    ),
     ("It's too dark. / Ảnh tối quá.", "Usually the face or the subject is too dark, not the evening.", "Do not open all shadows."),
     ("Make it look natural. / Tự nhiên thôi nhé.", "Fewer operations, texture kept, skin in its own colour.", "Not “no change”."),
-    ("Ảnh đẹp nhưng da hơi giả, giữ màu như vậy và trả lại texture da tự nhiên.", "Keep the colour operations as they are; weaken or remove only what smoothed the skin.", "Do not start again, and do not touch the colour."),
-    ("Make me look better. / Chỉnh mình đẹp hơn.", "Kinder light, a passing mark, a calmer background. Ask before anything on face or body.", "Never lighten skin or reshape on your own."),
-    ("Da mình đen quá, làm sáng da giúp.", "Often the face is underexposed: bring light to it and keep its hue and warmth. Say what you did.", "Do not assume that lighter skin is the wish or the ideal."),
-    ("Warmer / ấm hơn, cooler / lạnh hơn", "Change the colour of the light, more in the highlights than in the shadows; hold skin.", "Not an orange layer over everything."),
-    ("Like a film / như phim", "Softer highlights, calmer colours, a palette of a few related hues, perhaps grain.", "Teal and orange is one look, not the meaning."),
+    (
+        "Ảnh đẹp nhưng da hơi giả, giữ màu như vậy và trả lại texture da tự nhiên.",
+        "Keep the colour operations as they are; weaken or remove only what smoothed the skin.",
+        "Do not start again, and do not touch the colour.",
+    ),
+    (
+        "Make me look better. / Chỉnh mình đẹp hơn.",
+        "Kinder light, a passing mark, a calmer background. Ask before anything on face or body.",
+        "Never lighten skin or reshape on your own.",
+    ),
+    (
+        "Da mình đen quá, làm sáng da giúp.",
+        "Often the face is underexposed: bring light to it and keep its hue and warmth. Say what you did.",
+        "Do not assume that lighter skin is the wish or the ideal.",
+    ),
+    (
+        "Warmer / ấm hơn, cooler / lạnh hơn",
+        "Change the colour of the light, more in the highlights than in the shadows; hold skin.",
+        "Not an orange layer over everything.",
+    ),
+    (
+        "Like a film / như phim",
+        "Softer highlights, calmer colours, a palette of a few related hues, perhaps grain.",
+        "Teal and orange is one look, not the meaning.",
+    ),
     ("A bit less. / Bớt lại một chút.", "photo.revise {\"overall\":0.7}, or only the operation they mean if they name it.", "Do not change the direction."),
-    ("I don't like it. / Mình không thích.", "Ask for one word: too strong, too dark, wrong mood, not me? Meanwhile show the original beside it.", "Do not defend it."),
-    ("Remove this. / Xóa cái này.", "Look at what is behind it. Repair on its own layer and check at full size.", "Not in documentary use, and never silently."),
+    (
+        "I don't like it. / Mình không thích.",
+        "Ask for one word: too strong, too dark, wrong mood, not me? Meanwhile show the original beside it.",
+        "Do not defend it.",
+    ),
+    (
+        "Remove this. / Xóa cái này.",
+        "Look at what is behind it. Repair on its own layer and check at full size.",
+        "Not in documentary use, and never silently.",
+    ),
     ("Black and white. / Chuyển đen trắng.", "Decide how each colour should turn into a tone; show two readings if both are good.", "Not desaturation."),
     ("Which one is best? / Tấm nào đẹp nhất?", "Say what each does and which fits their purpose, with the reason.", "No scores."),
 ];
@@ -153,7 +271,8 @@ fn without_vision() -> Value {
     })
 }
 
-const TOPICS: &[&str] = &["overview", "workflow", "principles", "decisions", "genres", "genre", "phrases", "masks", "operations", "coach", "choosing", "delivery", "withoutVision"];
+const TOPICS: &[&str] =
+    &["overview", "workflow", "principles", "decisions", "genres", "genre", "phrases", "masks", "operations", "coach", "choosing", "delivery", "withoutVision"];
 
 fn list(items: &[(&str, &str)]) -> Value {
     json!(items.iter().map(|(k, v)| json!({"step": k, "do": v})).collect::<Vec<_>>())
@@ -173,7 +292,9 @@ pub fn topic_json(topic: &str, id: Option<&str>) -> Option<Value> {
         "decisions" => json!({"beforeYouDecideOn": DECISIONS.iter().map(|(k, q)| json!({"decision": k, "ask": q})).collect::<Vec<_>>()}),
         "genres" => json!({"genres": GENRES.iter().map(|g| json!({"id": g.id, "name": g.en, "nameVi": g.vi, "intentions": g.intentions})).collect::<Vec<_>>()}),
         "genre" => genre_json(genre(id?)?),
-        "phrases" => json!({"requests": PHRASES.iter().map(|(a, b, c)| json!({"said": a, "usuallyMeans": b, "careful": c})).collect::<Vec<_>>(), "note": "Usual meanings. The picture and the person may mean something else."}),
+        "phrases" => {
+            json!({"requests": PHRASES.iter().map(|(a, b, c)| json!({"said": a, "usuallyMeans": b, "careful": c})).collect::<Vec<_>>(), "note": "Usual meanings. The picture and the person may mean something else."})
+        }
         "masks" => json!({
             "expression": super::mask::HELP,
             "advice": [
@@ -263,7 +384,11 @@ fn guide(_: &mut Session, p: &Value) -> Result<Value> {
         return Err(bad(GUIDE, format!("unknown genre `{g}`: {}", genre_ids().join(", "))));
     }
     topic_json(&topic, id.as_deref()).ok_or_else(|| {
-        if topic == "genre" { bad(GUIDE, format!("pass `genre`: {}", genre_ids().join(", "))) } else { bad(GUIDE, format!("unknown topic `{topic}`: {}", TOPICS.join(", "))) }
+        if topic == "genre" {
+            bad(GUIDE, format!("pass `genre`: {}", genre_ids().join(", ")))
+        } else {
+            bad(GUIDE, format!("unknown topic `{topic}`: {}", TOPICS.join(", ")))
+        }
     })
 }
 

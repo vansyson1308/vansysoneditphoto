@@ -7,12 +7,13 @@
 //! read from the picture *without* the plan's own layers, so revising an exposure does not change
 //! what a mask selects.
 
-use std::cell::OnceCell;
+use std::cell::{Cell, OnceCell};
 
 use magicpic_algo::matting::{box_mean, guided_filter_gray};
 use magicpic_algo::{photo as measure, selection as sel};
 use magicpic_doc::Document;
 use magicpic_geom::Rect;
+use rayon::prelude::*;
 use serde_json::{Value, json};
 
 use super::look::{self, Shot};
@@ -31,8 +32,24 @@ const MAX_PIXELS: u64 = 160 << 20;
 const BAND: i32 = 256;
 
 const SHAPES: &[&str] = &[
-    "whole", "box", "ellipse", "polygon", "stroke", "gradient", "radial", "light", "color", "element", "selection", "channel", "layerMask", "subject", "sky",
-    "all", "any", "subtract",
+    "whole",
+    "box",
+    "ellipse",
+    "polygon",
+    "stroke",
+    "gradient",
+    "radial",
+    "light",
+    "color",
+    "element",
+    "selection",
+    "channel",
+    "layerMask",
+    "subject",
+    "sky",
+    "all",
+    "any",
+    "subtract",
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -69,15 +86,32 @@ enum Target {
 enum Shape {
     Whole,
     Area(Area),
-    Stroke { points: Vec<[f64; 2]>, size: Length },
+    Stroke {
+        points: Vec<[f64; 2]>,
+        size: Length,
+    },
     /// Full at `from`, nothing at `to`.
-    Gradient { from: [f64; 2], to: [f64; 2] },
+    Gradient {
+        from: [f64; 2],
+        to: [f64; 2],
+    },
     /// Full within `inner` of the centre, nothing beyond `outer`.
-    Radial { center: [f64; 2], inner: Length, outer: Length },
+    Radial {
+        center: [f64; 2],
+        inner: Length,
+        outer: Length,
+    },
     /// L* between `lo` and `hi`, fading over `falloff` outside.
-    Light { lo: f32, hi: f32, falloff: f32 },
+    Light {
+        lo: f32,
+        hi: f32,
+        falloff: f32,
+    },
     /// Within ΔE `range` of a colour (lightness counts half).
-    Color { target: Target, range: f32 },
+    Color {
+        target: Target,
+        range: f32,
+    },
     Element(String),
     Selection,
     Channel(String),
@@ -119,17 +153,17 @@ fn length(cmd: &str, what: &str, v: &Value, signed: bool) -> Result<Length> {
         Value::String(t) => t.trim().strip_suffix('%').and_then(|t| t.trim().parse::<f64>().ok()).filter(|x| ok(*x) && x.abs() <= 100.0).map(Length::Percent),
         _ => None,
     }
-    .ok_or_else(|| wrong(cmd, format!("`{what}` must be pixels, or a text like \"2%\" of the picture's longer side{}", if signed { "" } else { ", not negative" })))
+    .ok_or_else(|| {
+        wrong(cmd, format!("`{what}` must be pixels, or a text like \"2%\" of the picture's longer side{}", if signed { "" } else { ", not negative" }))
+    })
 }
 
 fn number(cmd: &str, what: &str, v: Option<&Value>, default: f32, lo: f32, hi: f32) -> Result<f32> {
     match v {
         None | Some(Value::Null) => Ok(default),
-        Some(v) => v
-            .as_f64()
-            .map(|x| x as f32)
-            .filter(|x| (lo..=hi).contains(x))
-            .ok_or_else(|| wrong(cmd, format!("`{what}` must be a number from {lo} to {hi}"))),
+        Some(v) => {
+            v.as_f64().map(|x| x as f32).filter(|x| (lo..=hi).contains(x)).ok_or_else(|| wrong(cmd, format!("`{what}` must be a number from {lo} to {hi}")))
+        }
     }
 }
 
@@ -165,8 +199,16 @@ fn node(cmd: &str, v: &Value, depth: usize, left: &mut usize) -> Result<Node> {
         "color" => &["range"],
         _ => &[],
     };
-    if let Some(k) = o.keys().find(|k| k.as_str() != kind && !own.contains(&k.as_str()) && !["invert", "grow", "refine", "feather", "density"].contains(&k.as_str())) {
-        return Err(wrong(cmd, format!("`{kind}` does not take `{k}`; the modifiers are invert, grow, refine, feather, density{}", if own.is_empty() { String::new() } else { format!(", {}", own.join(", ")) })));
+    if let Some(k) =
+        o.keys().find(|k| k.as_str() != kind && !own.contains(&k.as_str()) && !["invert", "grow", "refine", "feather", "density"].contains(&k.as_str()))
+    {
+        return Err(wrong(
+            cmd,
+            format!(
+                "`{kind}` does not take `{k}`; the modifiers are invert, grow, refine, feather, density{}",
+                if own.is_empty() { String::new() } else { format!(", {}", own.join(", ")) }
+            ),
+        ));
     }
     let x = o.get(kind).unwrap_or(&Value::Null);
     let flag = |k: &str| match o.get(k) {
@@ -207,7 +249,8 @@ fn node(cmd: &str, v: &Value, depth: usize, left: &mut usize) -> Result<Node> {
             Shape::Stroke { points: points(x.get("points").unwrap_or(&Value::Null), 1)?, size: length(cmd, "size", size, false)? }
         }
         "gradient" => {
-            let (from, to) = (point(cmd, "gradient.from", x.get("from").unwrap_or(&Value::Null))?, point(cmd, "gradient.to", x.get("to").unwrap_or(&Value::Null))?);
+            let (from, to) =
+                (point(cmd, "gradient.from", x.get("from").unwrap_or(&Value::Null))?, point(cmd, "gradient.to", x.get("to").unwrap_or(&Value::Null))?);
             if (from[0] - to[0]).hypot(from[1] - to[1]) < 1e-6 {
                 return Err(wrong(cmd, "`gradient` needs two different points: full strength at `from`, none at `to`"));
             }
@@ -349,6 +392,8 @@ pub(crate) struct Ground<'a> {
     w: usize,
     h: usize,
     lightness: OnceCell<Vec<f32>>,
+    /// The mask uses a place the program guessed (`subject`, `sky`).
+    guessed: Cell<bool>,
 }
 
 impl<'a> Ground<'a> {
@@ -357,7 +402,7 @@ impl<'a> Ground<'a> {
         if w == 0 || h == 0 || u64::from(w) * u64::from(h) > MAX_PIXELS {
             return Err(wrong(cmd, format!("a {w} x {h} canvas is outside what a mask can be worked out on")));
         }
-        Ok(Ground { s, doc, live, record, w: w as usize, h: h as usize, lightness: OnceCell::new() })
+        Ok(Ground { s, doc, live, record, w: w as usize, h: h as usize, lightness: OnceCell::new(), guessed: Cell::new(false) })
     }
 
     /// The picture's Lab values band by band: `f(first pixel index, values)`.
@@ -373,11 +418,11 @@ impl<'a> Ground<'a> {
         Ok(())
     }
 
-    fn from_lab(&self, f: impl Fn(&[f32; 4]) -> f32) -> Result<Vec<f32>> {
+    fn of_lab(&self, f: impl Fn(&[f32; 4]) -> f32 + Sync) -> Result<Vec<f32>> {
         let mut out = vec![0.0f32; self.w * self.h];
         self.lab_bands(|at, lab| {
-            for (o, p) in out.iter_mut().skip(at).zip(lab) {
-                *o = if p[3] > 0.0 { f(p).clamp(0.0, 1.0) } else { 0.0 };
+            if let Some(out) = out.get_mut(at..) {
+                out.par_iter_mut().zip(lab.par_iter()).for_each(|(o, p)| *o = if p[3] > 0.0 { f(p).clamp(0.0, 1.0) } else { 0.0 });
             }
         })?;
         Ok(out)
@@ -385,17 +430,19 @@ impl<'a> Ground<'a> {
 
     fn lightness(&self) -> Result<&Vec<f32>> {
         if self.lightness.get().is_none() {
-            let l = self.from_lab(|p| p[0] / 100.0)?;
+            let l = self.of_lab(|p| p[0] / 100.0)?;
             let _ = self.lightness.set(l);
         }
         self.lightness.get().ok_or_else(|| EngineError::Other("mask: no lightness".into()))
     }
 
     fn selection_of(&self, cmd: &str, id: &str) -> Result<Vec<f32>> {
+        self.guessed.set(true);
         let mut scratch = super::plan::scratch(self.s, self.doc);
         scratch.execute(id, json!({}))?;
         let d = scratch.active().ok_or(EngineError::NoDocument)?;
-        let found = d.doc.selection.as_ref().ok_or_else(|| wrong(cmd, format!("`{id}` found nothing in this picture; draw the area yourself (polygon, ellipse)")))?;
+        let found =
+            d.doc.selection.as_ref().ok_or_else(|| wrong(cmd, format!("`{id}` found nothing in this picture; draw the area yourself (polygon, ellipse)")))?;
         Ok(sel::mask_from_surface(Some(found), self.doc.bounds()))
     }
 
@@ -406,13 +453,14 @@ impl<'a> Ground<'a> {
         }
     }
 
-    fn fill(&self, f: impl Fn(f64, f64) -> f64) -> Vec<f32> {
+    fn fill(&self, f: impl Fn(f64, f64) -> f64 + Sync) -> Vec<f32> {
         filled(self.w, self.h, f)
     }
 
     fn stroke(&self, points: &[[f64; 2]], r: f64) -> Vec<f32> {
         let mut out = vec![0.0f32; self.w * self.h];
-        let segments: Vec<([f64; 2], [f64; 2])> = if points.len() == 1 { vec![(points[0], points[0])] } else { points.windows(2).map(|p| (p[0], p[1])).collect() };
+        let segments: Vec<([f64; 2], [f64; 2])> =
+            if points.len() == 1 { vec![(points[0], points[0])] } else { points.windows(2).map(|p| (p[0], p[1])).collect() };
         for (a, b) in segments {
             let span = |lo: f64, hi: f64, n: usize| ((lo - r - 1.0).max(0.0) as usize, ((hi + r + 2.0).max(0.0) as usize).min(n));
             let ((x0, x1), (y0, y1)) = (span(a[0].min(b[0]), a[0].max(b[0]), self.w), span(a[1].min(b[1]), a[1].max(b[1]), self.h));
@@ -469,7 +517,7 @@ impl<'a> Ground<'a> {
                 let lab = look::to_lab(self.doc, &[[rgb[0], rgb[1], rgb[2], 1.0]])?;
                 let c = lab.first().copied().unwrap_or_default();
                 let range = *range;
-                self.from_lab(|p| {
+                self.of_lab(|p| {
                     let d = ((p[0] - c[0]) * 0.5).hypot(p[1] - c[1]).hypot(p[2] - c[2]);
                     smooth(f64::from(2.0 - 2.0 * d / range)) as f32
                 })?
@@ -479,7 +527,8 @@ impl<'a> Ground<'a> {
                 let e = r.element(id).ok_or_else(|| {
                     wrong(cmd, format!("no element `{id}` is recorded; there are: {}", r.elements.iter().map(|e| e.id.as_str()).collect::<Vec<_>>().join(", ")))
                 })?;
-                let map = r.from_source(self.doc).ok_or_else(|| wrong(cmd, "the canvas was changed outside a plan, so recorded elements can't be placed on it"))?;
+                let map =
+                    r.from_source(self.doc).ok_or_else(|| wrong(cmd, "the canvas was changed outside a plan, so recorded elements can't be placed on it"))?;
                 let mut out = vec![0.0f32; w * h];
                 for a in &e.area {
                     let a = match a {
@@ -500,7 +549,8 @@ impl<'a> Ground<'a> {
                 sel::mask_from_surface(Some(&c.surface), self.doc.bounds())
             }
             Shape::LayerMask(id) => {
-                let l = self.live.layer(magicpic_doc::LayerId(*id)).and_then(|l| l.mask.as_ref()).ok_or_else(|| wrong(cmd, format!("layer {id} has no mask")))?;
+                let l =
+                    self.live.layer(magicpic_doc::LayerId(*id)).and_then(|l| l.mask.as_ref()).ok_or_else(|| wrong(cmd, format!("layer {id} has no mask")))?;
                 let mut out = Vec::new();
                 l.values_into(self.doc.bounds(), &mut out);
                 out
@@ -517,7 +567,13 @@ impl<'a> Ground<'a> {
         // Shape, then edge, then amount.
         if let Some(g) = n.grow {
             let r = g.px(w, h);
-            m = if r > 0.0 { sel::expand(&m, w, h, r) } else if r < 0.0 { sel::contract(&m, w, h, -r) } else { m };
+            m = if r > 0.0 {
+                sel::expand(&m, w, h, r)
+            } else if r < 0.0 {
+                sel::contract(&m, w, h, -r)
+            } else {
+                m
+            };
         }
         if let Some(r) = n.refine {
             let r = r.px(w, h).round() as usize;
@@ -567,13 +623,13 @@ impl<'a> Ground<'a> {
 }
 
 /// A mask from a function of the pixel centre.
-fn filled(w: usize, h: usize, f: impl Fn(f64, f64) -> f64) -> Vec<f32> {
+fn filled(w: usize, h: usize, f: impl Fn(f64, f64) -> f64 + Sync) -> Vec<f32> {
     let mut out = vec![0.0f32; w * h];
-    for (j, row) in out.chunks_mut(w.max(1)).enumerate() {
+    out.par_chunks_mut(w.max(1)).enumerate().for_each(|(j, row)| {
         for (i, o) in row.iter_mut().enumerate() {
             *o = f(i as f64 + 0.5, j as f64 + 0.5).clamp(0.0, 1.0) as f32;
         }
-    }
+    });
     out
 }
 
@@ -679,6 +735,9 @@ pub(crate) fn describe(cmd: &str, g: &Ground, m: &[f32], shot: &Shot, target: Op
     if st.touched > 1e-5 && st.soft < 0.05 && st.follows_edges < 0.5 && st.coverage < 0.97 {
         warnings.push("the mask has a hard edge where the picture has none, so a strong change will show it: add \"feather\" or \"refine\"".into());
     }
+    if g.guessed.get() {
+        warnings.push("“subject” and “sky” are guesses from contrast and colour: parts may be missing and others included (water for sky). Look at photo.view {\"show\":\"mask\"} and add or subtract what is wrong".into());
+    }
     let mut spill = Value::Null;
     if let Some(id) = target {
         let node = Node { shape: Shape::Element(id.into()), invert: false, grow: Some(Length::Percent(1.0)), refine: None, feather: None, density: 1.0 };
@@ -693,7 +752,10 @@ pub(crate) fn describe(cmd: &str, g: &Ground, m: &[f32], shot: &Shot, target: Op
         let outside = if all > 0.0 { (out / all) as f32 } else { 0.0 };
         spill = json!({"element": id, "outsidePercent": pc(outside), "elementCoveredPercent": pc(if size > 0.0 { (hit / size) as f32 } else { 0.0 })});
         if outside > 0.25 {
-            warnings.push(format!("{} % of the mask lies outside `{id}`, the element it is meant for: look at photo.view {{\"show\":\"mask\"}} and tighten it", pc(outside)));
+            warnings.push(format!(
+                "{} % of the mask lies outside `{id}`, the element it is meant for: look at photo.view {{\"show\":\"mask\"}} and tighten it",
+                pc(outside)
+            ));
         }
     }
     let (w, h) = (g.w as f32, g.h as f32);
@@ -717,11 +779,8 @@ fn select(s: &mut Session, p: &Value) -> Result<Value> {
     let target: Option<String> = opt(MASK, p, "target")?;
     let st = s.active().ok_or(EngineError::NoDocument)?;
     let doc = st.doc.clone();
-    let node = if super::record::fraction_param(MASK, p)? {
-        parse(MASK, &from_fractions(v, f64::from(doc.size.width), f64::from(doc.size.height)))?
-    } else {
-        node
-    };
+    let node =
+        if super::record::fraction_param(MASK, p)? { parse(MASK, &from_fractions(v, f64::from(doc.size.width), f64::from(doc.size.height)))? } else { node };
     let record = super::record::load(&doc)?;
     let (m, stats, warnings) = {
         let g = Ground::new(MASK, s, &doc, &doc, record.as_ref())?;

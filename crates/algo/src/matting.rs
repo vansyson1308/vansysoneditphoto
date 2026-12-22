@@ -16,6 +16,7 @@
 use magicpic_color::PixelFormat;
 use magicpic_geom::Rect;
 use magicpic_raster::Surface;
+use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 
 use crate::segment::{RgbImage, Sampler};
@@ -92,32 +93,54 @@ impl RefineParams {
 
 /// Box mean with radius `r` (window clipped to the image, divided by the pixel count).
 pub fn box_mean(src: &[f32], w: usize, h: usize, r: usize) -> Vec<f32> {
+    if w == 0 || h == 0 {
+        return Vec::new();
+    }
     let mut tmp = vec![0.0f32; w * h];
-    let mut pre = vec![0.0f64; w.max(h) + 1];
-    for y in 0..h {
-        let row = &src[y * w..(y + 1) * w];
-        for x in 0..w {
-            pre[x + 1] = pre[x] + row[x] as f64;
+    tmp.par_chunks_mut(w).zip(src.par_chunks(w)).for_each_init(
+        || vec![0.0f64; w + 1],
+        |pre, (out, row)| {
+            for (x, v) in row.iter().enumerate() {
+                pre[x + 1] = pre[x] + *v as f64;
+            }
+            for (x, o) in out.iter_mut().enumerate() {
+                let (lo, hi) = (x.saturating_sub(r), (x + r + 1).min(w));
+                *o = ((pre[hi] - pre[lo]) / (hi - lo) as f64) as f32;
+            }
+        },
+    );
+    // Down the columns in strips, each with its own running sums, so the threads share nothing and
+    // the sums of the whole picture never exist at once.
+    const STRIP: usize = 64;
+    let strips: Vec<Vec<f32>> = (0..w.div_ceil(STRIP))
+        .into_par_iter()
+        .map(|s| {
+            let x0 = s * STRIP;
+            let n = STRIP.min(w - x0);
+            let mut sum = vec![0.0f64; (h + 1) * n];
+            for y in 0..h {
+                for x in 0..n {
+                    sum[(y + 1) * n + x] = sum[y * n + x] + tmp[y * w + x0 + x] as f64;
+                }
+            }
+            let mut out = vec![0.0f32; h * n];
+            for y in 0..h {
+                let (lo, hi) = (y.saturating_sub(r), (y + r + 1).min(h));
+                let rows = (hi - lo) as f64;
+                for x in 0..n {
+                    out[y * n + x] = ((sum[hi * n + x] - sum[lo * n + x]) / rows) as f32;
+                }
+            }
+            out
+        })
+        .collect();
+    let mut out = tmp;
+    out.par_chunks_mut(w).enumerate().for_each(|(y, row)| {
+        for (to, strip) in row.chunks_mut(STRIP).zip(&strips) {
+            let n = to.len();
+            to.copy_from_slice(&strip[y * n..(y + 1) * n]);
         }
-        for x in 0..w {
-            let (lo, hi) = (x.saturating_sub(r), (x + r + 1).min(w));
-            tmp[y * w + x] = ((pre[hi] - pre[lo]) / (hi - lo) as f64) as f32;
-        }
-    }
-    let mut out = vec![0.0f32; w * h];
-    let mut col = vec![0.0f64; (h + 1) * w];
-    for y in 0..h {
-        for x in 0..w {
-            col[(y + 1) * w + x] = col[y * w + x] + tmp[y * w + x] as f64;
-        }
-    }
-    for y in 0..h {
-        let (lo, hi) = (y.saturating_sub(r), (y + r + 1).min(h));
-        let n = (hi - lo) as f64;
-        for x in 0..w {
-            out[y * w + x] = ((col[hi * w + x] - col[lo * w + x]) / n) as f32;
-        }
-    }
+    });
     out
 }
 
@@ -476,10 +499,7 @@ fn refine_mask_with(
         (*t, core(&out))
     };
     #[cfg(not(target_arch = "wasm32"))]
-    let results: Vec<(Rect, Vec<u8>)> = {
-        use rayon::prelude::*;
-        tiles.par_iter().map(run).collect()
-    };
+    let results: Vec<(Rect, Vec<u8>)> = { tiles.par_iter().map(run).collect() };
     #[cfg(target_arch = "wasm32")]
     let results: Vec<(Rect, Vec<u8>)> = tiles.iter().map(run).collect();
     let bw = bbox.width() as usize;
@@ -619,10 +639,7 @@ pub fn refine_surface_with_interrupt(
             return Ok(());
         }
         #[cfg(not(target_arch = "wasm32"))]
-        let results: Vec<_> = {
-            use rayon::prelude::*;
-            pending.par_iter().map(&run).collect()
-        };
+        let results: Vec<_> = { pending.par_iter().map(&run).collect() };
         #[cfg(target_arch = "wasm32")]
         let results: Vec<_> = pending.iter().map(&run).collect();
         if interrupt.cancelled() {
@@ -779,7 +796,6 @@ fn tiles_of(area: Rect) -> Vec<Rect> {
 fn par_tiles<T: Send>(tiles: &[Rect], f: impl Fn(&Rect) -> Option<T> + Sync + Send) -> Vec<T> {
     #[cfg(not(target_arch = "wasm32"))]
     {
-        use rayon::prelude::*;
         tiles.par_iter().filter_map(f).collect()
     }
     #[cfg(target_arch = "wasm32")]
@@ -1277,6 +1293,46 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// The single-threaded version the parallel one replaced.
+    fn box_mean_serial(src: &[f32], w: usize, h: usize, r: usize) -> Vec<f32> {
+        let mut tmp = vec![0.0f32; w * h];
+        let mut pre = vec![0.0f64; w.max(h) + 1];
+        for y in 0..h {
+            let row = &src[y * w..(y + 1) * w];
+            for x in 0..w {
+                pre[x + 1] = pre[x] + row[x] as f64;
+            }
+            for x in 0..w {
+                let (lo, hi) = (x.saturating_sub(r), (x + r + 1).min(w));
+                tmp[y * w + x] = ((pre[hi] - pre[lo]) / (hi - lo) as f64) as f32;
+            }
+        }
+        let mut out = vec![0.0f32; w * h];
+        let mut col = vec![0.0f64; (h + 1) * w];
+        for y in 0..h {
+            for x in 0..w {
+                col[(y + 1) * w + x] = col[y * w + x] + tmp[y * w + x] as f64;
+            }
+        }
+        for y in 0..h {
+            let (lo, hi) = (y.saturating_sub(r), (y + r + 1).min(h));
+            let n = (hi - lo) as f64;
+            for x in 0..w {
+                out[y * w + x] = ((col[hi * w + x] - col[lo * w + x]) / n) as f32;
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn box_mean_in_strips_is_bit_for_bit_the_serial_one() {
+        for (w, h, r) in [(1, 1, 3), (63, 5, 1), (64, 9, 2), (65, 40, 7), (200, 131, 30), (3, 150, 200)] {
+            let src: Vec<f32> = (0..w * h).map(|i| ((i * 7919) % 1009) as f32 / 1009.0).collect();
+            assert_eq!(box_mean(&src, w, h, r), box_mean_serial(&src, w, h, r), "{w}x{h} r{r}");
+        }
+        assert!(box_mean(&[], 0, 4, 2).is_empty());
     }
 
     #[test]

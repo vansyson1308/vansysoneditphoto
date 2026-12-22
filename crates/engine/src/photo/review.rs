@@ -57,7 +57,8 @@ fn looked_close(s: &Session, picture: &str, b: [f64; 4]) -> bool {
             let cover = (x1.min(b[2]) - x0.max(b[0])).max(0.0) * (y1.min(b[3]) - y0.max(b[1])).max(0.0);
             let size = ((b[2] - b[0]) * (b[3] - b[1])).max(1.0);
             // Half of it, or a full-size window well inside a large one.
-            cover >= size * 0.5 || (cover > 0.0 && f64::from(f.width) * f64::from(f.height) <= 1600.0 * 1600.0 && cover >= f64::from(f.width) * f64::from(f.height) * 0.5)
+            cover >= size * 0.5
+                || (cover > 0.0 && f64::from(f.width) * f64::from(f.height) <= 1600.0 * 1600.0 && cover >= f64::from(f.width) * f64::from(f.height) * 0.5)
         })
     })
 }
@@ -123,6 +124,12 @@ impl Findings<'_> {
     }
 }
 
+// The limits in the functions below are of two kinds. Differences in L*, a*b* and ΔE2000 are
+// published units: about 1 is just visible side by side. How much is too much, and every limit on
+// a ratio (texture, contrast, chroma, share of the frame), was judged here: fourteen kinds of edit,
+// from a mild lift to a crude one, applied to six photographs and compared by eye. They decide
+// what is worth a look, not what is right.
+
 /// Fine texture kept, against what a change of tone alone explains: a curve that is flat in the
 /// highlights takes texture and local contrast down together, a blur takes only the texture.
 fn kept_texture(c: &Change) -> f32 {
@@ -133,31 +140,73 @@ fn kept_texture(c: &Change) -> f32 {
 fn frame_findings(f: &mut Findings, c: &Change, before: &Photo, after: &Photo, size: [f64; 2], masked: bool) -> Result<()> {
     let pc = |v: f32| round(v * 100.0, 2);
     if c.mean_delta_e < 0.4 && c.p95_delta_e < 1.5 {
-        f.add("barely-visible", &[], "The edit can hardly be seen.", format!("mean ΔE {}, 95 % of the picture under {}", round(c.mean_delta_e, 2), round(c.p95_delta_e, 1)), "Either that is right and the picture needed nothing (photo.finish with noEdit), or the plan does not do what it is for.");
+        f.add(
+            "barely-visible",
+            &[],
+            "The edit can hardly be seen.",
+            format!("mean ΔE {}, 95 % of the picture under {}", round(c.mean_delta_e, 2), round(c.p95_delta_e, 1)),
+            "Either that is right and the picture needed nothing (photo.finish with noEdit), or the plan does not do what it is for.",
+        );
     }
     if c.new_white > 0.002 {
         f.add("new-white", &[Accept::Highlights], "Tones that held detail became pure white.", format!("{} % of the picture", pc(c.new_white)), "Look at the brightest places at full size. If detail that matters is gone, hold back the operation that lifts them, or keep it off them with a mask.");
     }
     if c.new_black > 0.01 {
-        f.add("new-black", &[Accept::Darkness, Accept::Silhouette], "Dark tones became pure black.", format!("{} % of the picture", pc(c.new_black)), "Right for a silhouette or a deliberate black; otherwise ease the curve at its foot.");
+        f.add(
+            "new-black",
+            &[Accept::Darkness, Accept::Silhouette],
+            "Dark tones became pure black.",
+            format!("{} % of the picture", pc(c.new_black)),
+            "Right for a silhouette or a deliberate black; otherwise ease the curve at its foot.",
+        );
     }
     if c.contrast < 0.88 && c.local_contrast > c.contrast + 0.12 {
-        f.add("flattened", &[Accept::LowContrast], "The big differences of light were evened out while small ones were raised: the processed, “HDR” look.", format!("overall contrast x{}, local contrast x{}", round(c.contrast, 2), round(c.local_contrast, 2)), "Let the light keep its direction: open less of the shadows, or only the place that needs it.");
+        f.add(
+            "flattened",
+            &[Accept::LowContrast],
+            "The big differences of light were evened out while small ones were raised: the processed, “HDR” look.",
+            format!("overall contrast x{}, local contrast x{}", round(c.contrast, 2), round(c.local_contrast, 2)),
+            "Let the light keep its direction: open less of the shadows, or only the place that needs it.",
+        );
     } else if c.contrast < 0.72 {
-        f.add("less-contrast", &[Accept::LowContrast], "The picture lost much of its contrast.", format!("x{}", round(c.contrast, 2)), "Ask whether the softness is wanted.");
+        f.add(
+            "less-contrast",
+            &[Accept::LowContrast],
+            "The picture lost much of its contrast.",
+            format!("x{}", round(c.contrast, 2)),
+            "Ask whether the softness is wanted.",
+        );
     }
     if c.contrast > 1.4 {
-        f.add("more-contrast", &[Accept::HighContrast], "Contrast rose strongly.", format!("x{}", round(c.contrast, 2)), "Look into the shadows and at skin: both suffer first.");
+        f.add(
+            "more-contrast",
+            &[Accept::HighContrast],
+            "Contrast rose strongly.",
+            format!("x{}", round(c.contrast, 2)),
+            "Look into the shadows and at skin: both suffer first.",
+        );
     }
     let vivid = |p: &Photo| measure::color_stats(p).map_err(unmeasurable);
     let (v0, v1) = (vivid(before)?, vivid(after)?);
     if c.chroma > 1.3 && v1.mean_chroma > 12.0 || v1.vivid > v0.vivid + 0.08 {
-        f.add("more-saturated", &[], "Colours are clearly stronger.", format!("mean chroma x{}, strongly coloured share {} % → {} %", round(c.chroma, 2), pc(v0.vivid), pc(v1.vivid)), "Look at skin, sky and foliage. If only one colour should speak, quieten the others instead.");
+        f.add(
+            "more-saturated",
+            &[],
+            "Colours are clearly stronger.",
+            format!("mean chroma x{}, strongly coloured share {} % → {} %", round(c.chroma, 2), pc(v0.vivid), pc(v1.vivid)),
+            "Look at skin, sky and foliage. If only one colour should speak, quieten the others instead.",
+        );
     }
     // Without a mask, only sharpening, clarity and the like can leave a border on calm ground.
     let glow = !masked && c.hard_edge > 0.01 && c.texture >= 0.7;
     if c.halo > 3.0 || glow {
-        f.add("halo", &[], "Light or dark borders along strong edges.", format!("about {} L* at strong edges; {} % of the picture is calm ground with a border on it", round(c.halo, 1), pc(c.hard_edge)), "Look along the skyline and outlines at full size; lower the radius or strength of sharpening, clarity or shadow recovery.");
+        f.add(
+            "halo",
+            &[],
+            "Light or dark borders along strong edges.",
+            format!("about {} L* at strong edges; {} % of the picture is calm ground with a border on it", round(c.halo, 1), pc(c.hard_edge)),
+            "Look along the skyline and outlines at full size; lower the radius or strength of sharpening, clarity or shadow recovery.",
+        );
     }
     if masked && c.hard_edge > 0.001 {
         let side = size[0].max(size[1]) * 0.2;
@@ -166,9 +215,21 @@ fn frame_findings(f: &mut Findings, c: &Change, before: &Photo, after: &Photo, s
             Some([(at[0] - side / 2.0).max(0.0), (at[1] - side / 2.0).max(0.0), side, side].map(f64::round));
     }
     if c.texture < 0.7 && kept_texture(c) < 0.8 {
-        f.add("less-texture", &[Accept::Blur], "Fine texture was smoothed away.", format!("x{}", round(c.texture, 2)), "Look at skin, hair and cloth at full size.");
+        f.add(
+            "less-texture",
+            &[Accept::Blur],
+            "Fine texture was smoothed away.",
+            format!("x{}", round(c.texture, 2)),
+            "Look at skin, hair and cloth at full size.",
+        );
     } else if c.texture > 1.7 {
-        f.add("more-texture", &[Accept::Grain, Accept::Texture], "Fine texture is much stronger: sharpening, or noise brought up with the shadows.", format!("x{}", round(c.texture, 2)), "Look at smooth areas (sky, skin, walls) at full size.");
+        f.add(
+            "more-texture",
+            &[Accept::Grain, Accept::Texture],
+            "Fine texture is much stronger: sharpening, or noise brought up with the shadows.",
+            format!("x{}", round(c.texture, 2)),
+            "Look at smooth areas (sky, skin, walls) at full size.",
+        );
     }
     let far = match f.brief.realism {
         Realism::Documentary => Some(5.0),
@@ -180,7 +241,13 @@ fn frame_findings(f: &mut Findings, c: &Change, before: &Photo, after: &Photo, s
     if let Some(far) = far
         && far_by > far
     {
-        f.add("far-from-original", &[], "The picture moved a long way for the realism that was asked for.", format!("mean ΔE {}", round(c.mean_delta_e, 1)), "Compare side by side. photo.revise {\"overall\":0.7} takes everything down together.");
+        f.add(
+            "far-from-original",
+            &[],
+            "The picture moved a long way for the realism that was asked for.",
+            format!("mean ΔE {}", round(c.mean_delta_e, 1)),
+            "Compare side by side. photo.revise {\"overall\":0.7} takes everything down together.",
+        );
     }
     Ok(())
 }
@@ -243,58 +310,130 @@ fn element_findings(f: &mut Findings, e: &Element, before: &Shot, after: &Shot, 
                 if let Some((was, is)) = light_across(before, after, weight)
                     && is < was * 0.78
                 {
-                    hit(f, "light-flattened", format!("The light across “{name}” lost its direction."), format!("fall-off {} → {} L*", round(was, 0), round(is, 0)), "Take the shadow side back down, or keep the lift off it.");
+                    hit(
+                        f,
+                        "light-flattened",
+                        format!("The light across “{name}” lost its direction."),
+                        format!("fall-off {} → {} L*", round(was, 0), round(is, 0)),
+                        "Take the shadow side back down, or keep the lift off it.",
+                    );
                 } else if let (Some(o0), Some(o1)) = (mean_lab(before, weight, false), mean_lab(after, weight, false)) {
                     let (d0, d1) = (m0[0] - o0[0], m1[0] - o1[0]);
                     if d0.abs() > 8.0 && d1 * d0.signum() < d0.abs() * 0.75 {
-                        hit(f, "light-flattened", format!("“{name}” stands out less in light than it did."), format!("{} → {} L* against the rest", round(d0, 0), round(d1, 0)), "Lift the rest less, or hold the element out of the change.");
+                        hit(
+                            f,
+                            "light-flattened",
+                            format!("“{name}” stands out less in light than it did."),
+                            format!("{} → {} L* against the rest", round(d0, 0), round(d1, 0)),
+                            "Lift the rest less, or hold the element out of the change.",
+                        );
                     }
                 }
                 if c.new_white > 0.02 {
-                    hit(f, "light-burnt", format!("Part of “{name}” became pure white."), format!("{} % of it", round(c.new_white * 100.0, 1)), "Hold back the highlights there.");
+                    hit(
+                        f,
+                        "light-burnt",
+                        format!("Part of “{name}” became pure white."),
+                        format!("{} % of it", round(c.new_white * 100.0, 1)),
+                        "Hold back the highlights there.",
+                    );
                 }
             }
             Protect::Warmth => {
                 if m1[2] - m0[2] < -3.0 {
-                    hit(f, "warmth-lost", format!("“{name}” is less warm than it was."), format!("b* {} → {}", round(m0[2], 1), round(m1[2], 1)), "The warmth was to be kept: leave the element out of the colour correction.");
+                    hit(
+                        f,
+                        "warmth-lost",
+                        format!("“{name}” is less warm than it was."),
+                        format!("b* {} → {}", round(m0[2], 1), round(m1[2], 1)),
+                        "The warmth was to be kept: leave the element out of the colour correction.",
+                    );
                 }
             }
             Protect::Color => {
                 let shift = (m1[1] - m0[1]).hypot(m1[2] - m0[2]);
                 if shift > 5.0 || c.hue.abs() > 6.0 {
-                    hit(f, "color-changed", format!("The colour of “{name}” changed."), format!("a*b* moved by {}, hue by {}°", round(shift, 1), round(c.hue, 0)), "Keep the element out of the operation that colours it.");
+                    hit(
+                        f,
+                        "color-changed",
+                        format!("The colour of “{name}” changed."),
+                        format!("a*b* moved by {}, hue by {}°", round(shift, 1), round(c.hue, 0)),
+                        "Keep the element out of the operation that colours it.",
+                    );
                 }
             }
             Protect::Texture => {
                 if c.texture > 1.6 || c.texture < 0.78 && kept_texture(&c) < 0.85 {
                     let how = if c.texture < 1.0 { "smoother" } else { "harsher" };
-                    hit(f, "texture-changed", format!("The surface of “{name}” is {how} than it was."), format!("fine texture x{}", round(c.texture, 2)), "Look at it at full size; lower the strength there.");
+                    hit(
+                        f,
+                        "texture-changed",
+                        format!("The surface of “{name}” is {how} than it was."),
+                        format!("fine texture x{}", round(c.texture, 2)),
+                        "Look at it at full size; lower the strength there.",
+                    );
                 }
             }
             Protect::Identity => {
                 if c.texture < 0.75 && kept_texture(&c) < 0.85 {
-                    hit(f, "identity-smoothed", format!("“{name}” lost the texture that makes them themselves."), format!("fine texture x{}", round(c.texture, 2)), "Reduce the smoothing until skin reads as skin at full size.");
+                    hit(
+                        f,
+                        "identity-smoothed",
+                        format!("“{name}” lost the texture that makes them themselves."),
+                        format!("fine texture x{}", round(c.texture, 2)),
+                        "Reduce the smoothing until skin reads as skin at full size.",
+                    );
                 }
                 if m1[0] - m0[0] > 7.0 && m1[1] - m0[1] < -1.0 {
-                    hit(f, "skin-lightened", format!("The skin of “{name}” became lighter and paler."), format!("L* {} → {}, a* {} → {}", round(m0[0], 0), round(m1[0], 0), round(m0[1], 1), round(m1[1], 1)), "Lighter skin is not better skin. Bring light to the face without changing its colour, or less of it.");
+                    hit(
+                        f,
+                        "skin-lightened",
+                        format!("The skin of “{name}” became lighter and paler."),
+                        format!("L* {} → {}, a* {} → {}", round(m0[0], 0), round(m1[0], 0), round(m0[1], 1), round(m1[1], 1)),
+                        "Lighter skin is not better skin. Bring light to the face without changing its colour, or less of it.",
+                    );
                 } else if c.hue.abs() > 7.0 {
-                    hit(f, "skin-hue", format!("The skin of “{name}” changed hue."), format!("{}°", round(c.hue, 0)), "Keep the face out of the colour operation.");
+                    hit(
+                        f,
+                        "skin-hue",
+                        format!("The skin of “{name}” changed hue."),
+                        format!("{}°", round(c.hue, 0)),
+                        "Keep the face out of the colour operation.",
+                    );
                 }
             }
             Protect::Darkness => {
                 if m1[0] - m0[0] > 4.0 {
-                    hit(f, "darkness-opened", format!("The darkness of “{name}” was opened up."), format!("L* {} → {}", round(m0[0], 0), round(m1[0], 0)), "It was dark on purpose: leave it out of the lift.");
+                    hit(
+                        f,
+                        "darkness-opened",
+                        format!("The darkness of “{name}” was opened up."),
+                        format!("L* {} → {}", round(m0[0], 0), round(m1[0], 0)),
+                        "It was dark on purpose: leave it out of the lift.",
+                    );
                 }
             }
             Protect::Highlights => {
                 if c.new_white > 0.003 {
-                    hit(f, "highlights-lost", format!("Highlights of “{name}” became pure white."), format!("{} % of it", round(c.new_white * 100.0, 1)), "Hold back the operation that lifts them.");
+                    hit(
+                        f,
+                        "highlights-lost",
+                        format!("Highlights of “{name}” became pure white."),
+                        format!("{} % of it", round(c.new_white * 100.0, 1)),
+                        "Hold back the operation that lifts them.",
+                    );
                 }
             }
             Protect::Content => {
                 // Tone and colour keep small structure in place; retouching replaces it.
                 if c.texture < 0.6 || c.max_delta_e > 45.0 && c.changed < 0.35 {
-                    hit(f, "content-changed", format!("Something in “{name}” may have been replaced or removed."), format!("largest ΔE {} on {} % of it", round(c.max_delta_e, 0), round(c.changed * 100.0, 0)), "Compare it at full size with the original.");
+                    hit(
+                        f,
+                        "content-changed",
+                        format!("Something in “{name}” may have been replaced or removed."),
+                        format!("largest ΔE {} on {} % of it", round(c.max_delta_e, 0), round(c.changed * 100.0, 0)),
+                        "Compare it at full size with the original.",
+                    );
                 }
             }
         }
@@ -379,15 +518,23 @@ fn compare(cmd: &str, s: &Session, r: &Record, doc: &Document, before: &Shot, af
         let (was, is) = (pull(&a0, &w), pull(&a1, &w));
         if e.role == Role::Distraction && whole.mean_delta_e > 0.4 && is > was * 1.08 {
             f.push(Finding {
-                id: "distraction-louder", weight: "check", what: format!("“{}” stands out more than before.", title(e)),
-                evidence: format!("local contrast against the picture's average: {} → {}", round(was, 1), round(is, 1)), element: Some(e.id.clone()), place,
+                id: "distraction-louder",
+                weight: "check",
+                what: format!("“{}” stands out more than before.", title(e)),
+                evidence: format!("local contrast against the picture's average: {} → {}", round(was, 1), round(is, 1)),
+                element: Some(e.id.clone()),
+                place,
                 consider: "Quieten it locally, or let the subject be stronger.".into(),
             });
         }
         if e.role == Role::Subject && is < was * 0.85 {
             f.push(Finding {
-                id: "subject-quieter", weight: "check", what: format!("“{}” stands out less than before.", title(e)),
-                evidence: format!("local contrast against the picture's average: {} → {}", round(was, 1), round(is, 1)), element: Some(e.id.clone()), place,
+                id: "subject-quieter",
+                weight: "check",
+                what: format!("“{}” stands out less than before.", title(e)),
+                evidence: format!("local contrast against the picture's average: {} → {}", round(was, 1), round(is, 1)),
+                element: Some(e.id.clone()),
+                place,
                 consider: "Check that the eye still goes there first.".into(),
             });
         }
@@ -487,10 +634,16 @@ fn review(s: &mut Session, p: &Value) -> Result<Value> {
     let picture = look::fingerprint(s)?;
     if !verdicts.is_empty() {
         if !r.brief.vision {
-            return Err(bad(REVIEW, "the brief says nobody can look at images (vision: false); a verdict needs eyes. Report the measured findings, and ask the person to look"));
+            return Err(bad(
+                REVIEW,
+                "the brief says nobody can look at images (vision: false); a verdict needs eyes. Report the measured findings, and ask the person to look",
+            ));
         }
         if !looked(s, &picture) {
-            return Err(bad(REVIEW, "no picture of the present state was delivered since it last changed, so nothing can be said about how it looks: photo.view first, then the verdict"));
+            return Err(bad(
+                REVIEW,
+                "no picture of the present state was delivered since it last changed, so nothing can be said about how it looks: photo.view first, then the verdict",
+            ));
         }
         if verdicts.len() > PERSPECTIVES.len() || verdicts.iter().any(|v| v.words.trim().is_empty()) {
             return Err(bad(REVIEW, "`verdicts` takes one per perspective, each with words"));
@@ -567,10 +720,16 @@ fn check(s: &mut Session, p: &Value) -> Result<Value> {
     let index = |key: &str| -> Result<Option<usize>> {
         match p.get(key) {
             None | Some(Value::Null) => Ok(None),
-            Some(v) => v.as_u64().and_then(|i| usize::try_from(i).ok()).filter(|i| *i < s.documents().len()).map(Some).ok_or_else(|| bad(CHECK, format!("`{key}` must be the index of an open document ({} open)", s.documents().len()))),
+            Some(v) => v
+                .as_u64()
+                .and_then(|i| usize::try_from(i).ok())
+                .filter(|i| *i < s.documents().len())
+                .map(Some)
+                .ok_or_else(|| bad(CHECK, format!("`{key}` must be the index of an open document ({} open)", s.documents().len()))),
         }
     };
-    let master = index("master")?.ok_or_else(|| bad(CHECK, "`master` is the index of the document the copy was made from; open the exported file first, and it is `copy`"))?;
+    let master = index("master")?
+        .ok_or_else(|| bad(CHECK, "`master` is the index of the document the copy was made from; open the exported file first, and it is `copy`"))?;
     let copy = match index("copy")? {
         Some(i) => i,
         None => s.active_index().ok_or(EngineError::NoDocument)?,
@@ -598,7 +757,10 @@ fn check(s: &mut Session, p: &Value) -> Result<Value> {
     let mut problems: Vec<String> = Vec::new();
     let (w, h) = (want.width.unwrap_or(da.size.width), want.height.unwrap_or(da.size.height));
     let resized = (db.size.width, db.size.height) != (da.size.width, da.size.height);
-    if want.width.is_some_and(|x| x != db.size.width) || want.height.is_some_and(|x| x != db.size.height) || (want.width.is_none() && want.height.is_none() && resized) {
+    if want.width.is_some_and(|x| x != db.size.width)
+        || want.height.is_some_and(|x| x != db.size.height)
+        || (want.width.is_none() && want.height.is_none() && resized)
+    {
         problems.push(format!("the copy is {} x {}, not {w} x {h}", db.size.width, db.size.height));
     }
     let shape = |d: &Document| f64::from(d.size.width) / f64::from(d.size.height.max(1));
@@ -619,11 +781,17 @@ fn check(s: &mut Session, p: &Value) -> Result<Value> {
         let c = at(side)?;
         let fine = at(long.min(look::MEASURE_SIDE))?;
         let limit = want.delta_e.unwrap_or(2.0);
-        if !(c.mean_delta_e <= limit) {
-            problems.push(format!("the copy differs from the master by a mean ΔE of {}, more than {limit}: look for a profile that was not embedded or not converted", round(c.mean_delta_e, 2)));
+        if c.mean_delta_e.is_nan() || c.mean_delta_e > limit {
+            problems.push(format!(
+                "the copy differs from the master by a mean ΔE of {}, more than {limit}: look for a profile that was not embedded or not converted",
+                round(c.mean_delta_e, 2)
+            ));
         }
         if fine.mean_delta_e > 6.0 && fine.mean_delta_e > 2.0 * c.mean_delta_e {
-            problems.push(format!("the copy is strongly compressed (single pixels differ by a mean ΔE of {}): look at smooth areas and fine edges, or raise `quality`", round(fine.mean_delta_e, 1)));
+            problems.push(format!(
+                "the copy is strongly compressed (single pixels differ by a mean ΔE of {}): look at smooth areas and fine edges, or raise `quality`",
+                round(fine.mean_delta_e, 1)
+            ));
         }
         change = json!({"meanDeltaE": round(c.mean_delta_e, 2), "p95DeltaE": round(c.p95_delta_e, 2), "maxDeltaE": round(c.max_delta_e, 1), "allowedMean": limit, "comparedAtSide": side, "singlePixelsMeanDeltaE": round(fine.mean_delta_e, 2)});
     } else {
@@ -693,7 +861,10 @@ fn finish(s: &mut Session, p: &Value) -> Result<Value> {
     match result.as_str() {
         "delivered" => {
             if !seen && r.brief.vision {
-                return Err(bad(FINISH, "nobody has looked at the picture since it last changed: photo.view {\"show\":\"compare\"} first. Without vision, say so with photo.begin {\"vision\":false}"));
+                return Err(bad(
+                    FINISH,
+                    "nobody has looked at the picture since it last changed: photo.view {\"show\":\"compare\"} first. Without vision, say so with photo.begin {\"vision\":false}",
+                ));
             }
             if applied.is_empty() && r.source == picture {
                 return Err(bad(FINISH, "nothing was changed: the outcome is \"noEdit\""));
@@ -721,11 +892,15 @@ fn finish(s: &mut Session, p: &Value) -> Result<Value> {
         "protected": r.elements.iter().filter(|e| !e.protect.is_empty()).map(|e| json!({"id": e.id, "name": title(e), "protect": e.protect})).collect::<Vec<_>>(),
         "seen": seen,
         "unseenNote": if seen { Value::Null } else { json!("Nobody looked at the final picture. Tell the person so, and ask them to.") },
-        "next": [
-            "Save the editable master as .pcraft or .psd under a new name; never over the original file",
-            "Export the flat copy (JPEG in sRGB for screens and phones), open it again and compare: photo.check",
-            "Tell the person what changed, what was kept and what they can ask for next",
-        ],
+        "next": if result == "noEdit" {
+            json!(["Tell the person why the picture is good as it is, and what they could still ask for. There is nothing to save or export"])
+        } else {
+            json!([
+                "Save the editable master as .pcraft or .psd under a new name; never over the original file",
+                "Export the flat copy (JPEG in sRGB for screens and phones), open it again and compare: photo.check",
+                "Tell the person what changed, what was kept and what they can ask for next",
+            ])
+        },
     });
     record::save(s, r)?;
     let mut out = out;

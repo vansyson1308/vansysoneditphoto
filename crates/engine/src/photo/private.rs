@@ -191,7 +191,9 @@ fn clean(s: &mut Session, p: &Value) -> Result<Value> {
         })?;
     }
     let (location, camera) = s.active().map(|d| private_data(&d.doc)).unwrap_or_default();
-    Ok(json!({"changed": changed, "hasLocation": location, "hasCameraData": camera, "note": "Text and faces in the picture itself, layer names and the file name are not touched"}))
+    Ok(
+        json!({"changed": changed, "hasLocation": location, "hasCameraData": camera, "note": "Text and faces in the picture itself, layer names and the file name are not touched"}),
+    )
 }
 
 pub(crate) fn specs() -> Vec<CommandSpec> {

@@ -25,14 +25,29 @@ pub struct Genre {
 macro_rules! genre {
     ($id:literal, $en:literal, $vi:literal, $intentions:literal, $look:literal, $protect:literal, $light:literal, $framing:literal, $color:literal, $retouch:literal, $mistakes:literal, $ethics:literal, $output:literal, $ask:literal) => {
         Genre {
-            id: $id, en: $en, vi: $vi, intentions: $intentions, look_for: $look, protect: $protect, light: $light, framing: $framing, color: $color,
-            retouching: $retouch, mistakes: $mistakes, ethics: $ethics, output: $output, ask: $ask,
+            id: $id,
+            en: $en,
+            vi: $vi,
+            intentions: $intentions,
+            look_for: $look,
+            protect: $protect,
+            light: $light,
+            framing: $framing,
+            color: $color,
+            retouching: $retouch,
+            mistakes: $mistakes,
+            ethics: $ethics,
+            output: $output,
+            ask: $ask,
         }
     };
 }
 
 pub const GENRES: &[Genre] = &[
-    genre!("family", "Family", "Gia đình",
+    genre!(
+        "family",
+        "Family",
+        "Gia đình",
         "To remember people together: who they were to each other that day.",
         "Touch, glances, who leans to whom; the room and objects that say when and where.",
         "Expressions, real skin, the light of the room, things of the home that carry memory.",
@@ -43,8 +58,12 @@ pub const GENRES: &[Genre] = &[
         "Cleaning the room until nobody lives there; making everyone the same brightness.",
         "Removing a person or an object changes the memory: only when asked for in words.",
         "A print size and a phone size; keep the full frame as a master.",
-        "Would they recognise that afternoon? Is anyone lost at the edge or in the dark?"),
-    genre!("children", "Children", "Trẻ em",
+        "Would they recognise that afternoon? Is anyone lost at the edge or in the dark?"
+    ),
+    genre!(
+        "children",
+        "Children",
+        "Trẻ em",
         "The energy and closeness of a moment that will not come again.",
         "Eyes, gesture, small hands, what they are busy with; blur that shows movement.",
         "Natural skin with its flush, messy hair, movement, expression.",
@@ -55,8 +74,12 @@ pub const GENRES: &[Genre] = &[
         "Smoothing skin to plastic; whitening eyes; sharpening movement blur.",
         "Think of their privacy: names, school badges, house numbers, location data in the file.",
         "Family use first; before publishing, remove location data.",
-        "Is it still this child, on this day?"),
-    genre!("portraits", "Portrait", "Chân dung",
+        "Is it still this child, on this day?"
+    ),
+    genre!(
+        "portraits",
+        "Portrait",
+        "Chân dung",
         "To meet a person.",
         "Eyes and mouth, direction of light on the face, hands, what stands behind the head.",
         "Identity, skin texture, asymmetry, catchlights, the shadow side.",
@@ -67,8 +90,12 @@ pub const GENRES: &[Genre] = &[
         "Flattening the light, grey skin from noise reduction, glowing eyes, halos around hair.",
         "Never lighten skin, slim or reshape because it is thought more beautiful.",
         "Full-size check of eyes and skin; sRGB for screens.",
-        "Would they say “that is me”? Does the face still have light and shadow?"),
-    genre!("wedding", "Wedding", "Đám cưới",
+        "Would they say “that is me”? Does the face still have light and shadow?"
+    ),
+    genre!(
+        "wedding",
+        "Wedding",
+        "Đám cưới",
         "To tell the day: joy, nerves, family, promises.",
         "Hands, tears, faces of parents, detail in the white dress, the light of the place.",
         "Detail in white fabric, skin among coloured lights, real emotion.",
@@ -79,8 +106,12 @@ pub const GENRES: &[Genre] = &[
         "Burnt dress, orange skin, one heavy look over every picture.",
         "Do not remove guests or change bodies without being asked.",
         "A series with one feeling but its own light per room; print and screen versions.",
-        "Is there still fabric in the dress? Does the picture feel like that hour?"),
-    genre!("street", "Street", "Đường phố",
+        "Is there still fabric in the dress? Does the picture feel like that hour?"
+    ),
+    genre!(
+        "street",
+        "Street",
+        "Đường phố",
         "A moment of life that explains itself, or refuses to.",
         "Gesture, relation of figures, layers, shadows, signs that comment on the scene.",
         "Context, grain, hard light, chance details, the exact moment.",
@@ -91,8 +122,12 @@ pub const GENRES: &[Genre] = &[
         "Cleaning the street; vignettes that point; tilting straight what was tilted on purpose.",
         "No removing or adding of people or objects. Mind the dignity of whoever is shown.",
         "Series or single; keep the caption truthful.",
-        "Is the tension still there? Did anything true disappear?"),
-    genre!("documentary", "Documentary", "Tài liệu, báo chí",
+        "Is the tension still there? Did anything true disappear?"
+    ),
+    genre!(
+        "documentary",
+        "Documentary",
+        "Tài liệu, báo chí",
         "To show what happened.",
         "Facts: who, what, where; the detail that proves it.",
         "Everything in the frame, its colours and its darkness.",
@@ -103,8 +138,12 @@ pub const GENRES: &[Genre] = &[
         "Drama through contrast; darkening someone; removing a distraction.",
         "Nothing may be added, removed or moved. Say what was adjusted.",
         "Keep the original and its data; note the changes.",
-        "Would someone who was there agree with it?"),
-    genre!("travel", "Travel", "Du lịch",
+        "Would someone who was there agree with it?"
+    ),
+    genre!(
+        "travel",
+        "Travel",
+        "Du lịch",
         "To bring a place back: how it felt to stand there.",
         "Local light, people at work, scale, materials, weather.",
         "The real colour of the place, haze and weather, people's dignity.",
@@ -115,8 +154,12 @@ pub const GENRES: &[Genre] = &[
         "Every sky blue, every sunset orange; saturated crowds.",
         "Do not remove the ordinary to make a place look untouched.",
         "Screen series, one print; strip location of private homes.",
-        "Is it that place, or any place?"),
-    genre!("landscape", "Landscape", "Phong cảnh",
+        "Is it that place, or any place?"
+    ),
+    genre!(
+        "landscape",
+        "Landscape",
+        "Phong cảnh",
         "Space, weather, silence, scale.",
         "Where light touches land, layers of distance, the edge between sky and ground.",
         "Atmosphere and haze, soft distances, true highlights, calm areas.",
@@ -127,8 +170,12 @@ pub const GENRES: &[Genre] = &[
         "Halos on the skyline, clarity in the mist, blue shadows turned grey.",
         "Say so when a sky or an object was replaced; better, do not.",
         "Large print: check sky for bands and noise, 16 bit until the end.",
-        "Can you still feel the air? Is there a line around the mountains?"),
-    genre!("architecture", "Architecture", "Kiến trúc",
+        "Can you still feel the air? Is there a line around the mountains?"
+    ),
+    genre!(
+        "architecture",
+        "Architecture",
+        "Kiến trúc",
         "To show form, proportion and how light uses it.",
         "Verticals, rhythm, materials, one human for scale.",
         "Straight lines, true materials, the light that draws the volume.",
@@ -139,8 +186,12 @@ pub const GENRES: &[Genre] = &[
         "Overcorrected perspective, bright window halos, plastic stone.",
         "Do not hide defects in pictures that inform a decision.",
         "High resolution, fine detail checked, no over-sharpening.",
-        "Do the walls stand? Is stone still stone?"),
-    genre!("real-estate", "Real estate", "Bất động sản",
+        "Do the walls stand? Is stone still stone?"
+    ),
+    genre!(
+        "real-estate",
+        "Real estate",
+        "Bất động sản",
         "To let someone judge a place honestly and want to see it.",
         "Room size, windows and what is outside, defects, reflections.",
         "True proportions, true condition, the view as it is.",
@@ -151,8 +202,12 @@ pub const GENRES: &[Genre] = &[
         "HDR glow, stretched rooms, a false sky or lawn.",
         "Misleading a buyer can be unlawful: no hiding of faults or surroundings.",
         "Consistent set, common web sizes.",
-        "Would a visitor feel misled?"),
-    genre!("food", "Food", "Món ăn",
+        "Would a visitor feel misled?"
+    ),
+    genre!(
+        "food",
+        "Food",
+        "Món ăn",
         "Appetite, warmth, craft.",
         "Freshness: steam, gloss, crumbs; the one bite that calls.",
         "Real colour and texture of the food, highlights on sauce.",
@@ -163,8 +218,12 @@ pub const GENRES: &[Genre] = &[
         "Yellow plates, neon herbs, sharpening until it looks dry.",
         "For a menu, the dish must look like what is served.",
         "Phone screens first; check that the colour holds when small.",
-        "Do you want to eat it? Would the cook recognise it?"),
-    genre!("product", "Product", "Sản phẩm",
+        "Do you want to eat it? Would the cook recognise it?"
+    ),
+    genre!(
+        "product",
+        "Product",
+        "Sản phẩm",
         "To show exactly what one gets, at its best.",
         "Edges, material, label, colour reference, dust.",
         "Product colour, logo, proportions, finish.",
@@ -175,8 +234,12 @@ pub const GENRES: &[Genre] = &[
         "Colour drift from a mood; cut-out edges; missing shadow.",
         "No feature it does not have. A used item shows its wear.",
         "sRGB with profile, exact dimensions, clean background only if asked.",
-        "Does the colour match the thing in your hand?"),
-    genre!("fashion", "Fashion", "Thời trang",
+        "Does the colour match the thing in your hand?"
+    ),
+    genre!(
+        "fashion",
+        "Fashion",
+        "Thời trang",
         "Attitude, line and cloth.",
         "Pose, silhouette, fabric, the colour idea of the set.",
         "Fabric texture and true garment colour; the person's body.",
@@ -187,8 +250,12 @@ pub const GENRES: &[Genre] = &[
         "Body changes, plastic skin, a grade that hides the cloth.",
         "No slimming or reshaping by default; follow the law on labelled retouching.",
         "Set consistency; print check for deep blacks.",
-        "Is it about the clothes and the person, or about the effect?"),
-    genre!("sports", "Sports", "Thể thao",
+        "Is it about the clothes and the person, or about the effect?"
+    ),
+    genre!(
+        "sports",
+        "Sports",
+        "Thể thao",
         "The decisive instant and its effort.",
         "Ball, eyes, muscles, opponent, crowd as mood.",
         "Moment, sweat and strain, movement blur that shows speed.",
@@ -199,8 +266,12 @@ pub const GENRES: &[Genre] = &[
         "Noise reduction that melts faces; removing players or the ball.",
         "In news use nothing may be moved or removed.",
         "Fast delivery, small sizes; sharpen for output.",
-        "Can you feel the effort?"),
-    genre!("wildlife", "Wildlife", "Động vật hoang dã",
+        "Can you feel the effort?"
+    ),
+    genre!(
+        "wildlife",
+        "Wildlife",
+        "Động vật hoang dã",
         "An animal living its life.",
         "The eye, behaviour, habitat, light on fur or feather.",
         "Texture, natural colour, habitat, distance.",
@@ -211,8 +282,12 @@ pub const GENRES: &[Genre] = &[
         "Halos on feathers, glowing eyes, wiped backgrounds.",
         "No added or removed animals; hide the location of rare species.",
         "Full-size check of the eye; strip location data.",
-        "Is it wild, or does it look arranged?"),
-    genre!("macro", "Macro", "Cận cảnh",
+        "Is it wild, or does it look arranged?"
+    ),
+    genre!(
+        "macro",
+        "Macro",
+        "Cận cảnh",
         "A world too small to see.",
         "Where focus falls, dust, repeating structure.",
         "Fine structure, soft falling-off of focus, true colour.",
@@ -223,8 +298,12 @@ pub const GENRES: &[Genre] = &[
         "Sharpening the blur; crunchy texture.",
         "Do not harm what is photographed; say when focus was stacked.",
         "Check dust and noise at full size.",
-        "What is the one thing to look at?"),
-    genre!("night", "Night", "Ban đêm",
+        "What is the one thing to look at?"
+    ),
+    genre!(
+        "night",
+        "Night",
+        "Ban đêm",
         "Darkness with something in it.",
         "Light sources, their colour, reflections, what the dark hides.",
         "Darkness itself, coloured light, glow, stars.",
@@ -235,8 +314,12 @@ pub const GENRES: &[Genre] = &[
         "Grey night from opened shadows, colour noise, white lamps with halos.",
         "Say when a sky was added; better, do not.",
         "Dark pictures print darker: make a proof.",
-        "Does it still feel like night?"),
-    genre!("concert", "Concert", "Sân khấu, hòa nhạc",
+        "Does it still feel like night?"
+    ),
+    genre!(
+        "concert",
+        "Concert",
+        "Sân khấu, hòa nhạc",
         "Sound made visible.",
         "Gesture, beams, smoke, sweat, the look between players.",
         "Stage colour, darkness, grain, beams.",
@@ -247,8 +330,12 @@ pub const GENRES: &[Genre] = &[
         "Neutral skin under magenta light; smeared noise; opened black stage.",
         "Respect the venue's and artist's terms of use.",
         "Black and white if one channel is burnt.",
-        "Can you hear it?"),
-    genre!("smartphone", "Smartphone", "Ảnh điện thoại",
+        "Can you hear it?"
+    ),
+    genre!(
+        "smartphone",
+        "Smartphone",
+        "Ảnh điện thoại",
         "A quick picture that mattered enough to keep.",
         "What the phone already did: sharpening, smoothing, bright shadows; lens smears.",
         "The moment; what natural texture is left.",
@@ -259,8 +346,12 @@ pub const GENRES: &[Genre] = &[
         "Sharpening twice, more HDR, enlarging crops too far.",
         "Remove location data before sharing if the place is private.",
         "Keep the size; do not save over the original.",
-        "Did it get calmer or busier?"),
-    genre!("fine-art", "Fine art", "Nghệ thuật",
+        "Did it get calmer or busier?"
+    ),
+    genre!(
+        "fine-art",
+        "Fine art",
+        "Nghệ thuật",
         "Whatever the maker means; ask.",
         "Ambiguity, tension, absence, repetition, accident.",
         "Every “fault” until it is known to be one.",
@@ -271,8 +362,12 @@ pub const GENRES: &[Genre] = &[
         "Correcting; explaining; making it pleasant.",
         "Do not state a meaning as the maker's own.",
         "Large print: proof tone and surface.",
-        "Is there still a question in it?"),
-    genre!("black-and-white", "Black and white", "Đen trắng",
+        "Is there still a question in it?"
+    ),
+    genre!(
+        "black-and-white",
+        "Black and white",
+        "Đen trắng",
         "Form, light, gesture, time without colour's comment.",
         "Whether tones separate without colour; texture; a clear shape.",
         "Skin tone depth, direction of light, both ends of the scale or their absence.",
@@ -283,8 +378,12 @@ pub const GENRES: &[Genre] = &[
         "Plain desaturation; grey middle; heavy grain as a style.",
         "Do not use the mix to lighten or darken someone's skin tone against who they are.",
         "Print on neutral paper; toning only if meant.",
-        "What did it gain by losing colour?"),
-    genre!("historical-restoration", "Restoration", "Phục chế ảnh cũ",
+        "What did it gain by losing colour?"
+    ),
+    genre!(
+        "historical-restoration",
+        "Restoration",
+        "Phục chế ảnh cũ",
         "To keep a picture readable without inventing the past.",
         "Damage against original detail; fading; stains; writing.",
         "Every face as recorded, paper tone if wanted, inscriptions.",
@@ -295,8 +394,12 @@ pub const GENRES: &[Genre] = &[
         "Invented eyes and teeth; plastic skin; colour presented as fact.",
         "Keep the untouched scan; say what was reconstructed.",
         "16-bit master and a flat copy for the family.",
-        "Which parts are recorded and which are ours?"),
-    genre!("social-media", "Social media", "Mạng xã hội",
+        "Which parts are recorded and which are ours?"
+    ),
+    genre!(
+        "social-media",
+        "Social media",
+        "Mạng xã hội",
         "To be understood at thumb size in a second.",
         "One clear subject; how it reads very small; space for the app's buttons.",
         "Honesty of person and place; quality after compression.",
@@ -307,8 +410,12 @@ pub const GENRES: &[Genre] = &[
         "Filters over everything; text over faces; oversharpening.",
         "Mark advertising; remove location data; ask people shown.",
         "sRGB JPEG in the platform's size, checked after export.",
-        "Does it hold when small, and is it still true?"),
-    genre!("professional-headshots", "Professional headshot", "Ảnh hồ sơ",
+        "Does it hold when small, and is it still true?"
+    ),
+    genre!(
+        "professional-headshots",
+        "Professional headshot",
+        "Ảnh hồ sơ",
         "Trust at first sight, and recognition at the first meeting.",
         "Eyes, expression, collar, hair edge, background tone.",
         "Likeness, skin texture, age, glasses, religious or cultural dress.",
@@ -319,5 +426,6 @@ pub const GENRES: &[Genre] = &[
         "Ten years younger; whitened teeth and eyes; blurred ears.",
         "Do not lighten skin or alter features to fit an idea of “professional”.",
         "Square and 4:5, common profile sizes, sRGB.",
-        "Would a colleague notice nothing but a good picture?"),
+        "Would a colleague notice nothing but a good picture?"
+    ),
 ];

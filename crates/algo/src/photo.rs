@@ -207,6 +207,22 @@ pub fn tones(p: &Photo) -> Result<Tones, PhotoError> {
 
 // --- colour --------------------------------------------------------------------------------
 
+/// Hues up to this angle: the names when dark, when pale, when clear, and when clear and at least
+/// this light.
+type HueNames = (f32, &'static str, &'static str, &'static str, (f32, &'static str));
+const HUES: [HueNames; 10] = [
+    (12.0, "crimson", "crimson", "crimson", (65.0, "pink")),
+    (45.0, "dark red", "dusty rose", "red", (68.0, "salmon")),
+    (72.0, "brown", "beige", "orange", (72.0, "peach")),
+    (100.0, "olive brown", "cream", "ochre", (58.0, "yellow")),
+    (128.0, "olive", "sage", "yellow-green", (200.0, "")),
+    (175.0, "dark green", "grey-green", "green", (200.0, "")),
+    (215.0, "dark teal", "grey-teal", "teal", (200.0, "")),
+    (255.0, "slate", "blue-grey", "sky blue", (200.0, "")),
+    (300.0, "navy", "blue-grey", "blue", (200.0, "")),
+    (342.0, "dark purple", "mauve", "violet", (200.0, "")),
+];
+
 /// A plain name for a Lab colour, for reading; the numbers beside it are the measurement.
 pub fn color_name(l: f32, a: f32, b: f32) -> &'static str {
     let c = a.hypot(b);
@@ -219,103 +235,22 @@ pub fn color_name(l: f32, a: f32, b: f32) -> &'static str {
             _ => "white",
         };
     }
-    let dark = l < 38.0;
-    let soft = c < 22.0;
-    match hue(a, b) {
-        h if !(12.0..342.0).contains(&h) => {
-            if l > 65.0 {
-                "pink"
+    let h = hue(a, b);
+    let h = if h >= 342.0 { 0.0 } else { h };
+    let Some((nth, (_, dark, pale, clear, (light, bright)))) = HUES.iter().enumerate().find(|(_, n)| h < n.0) else { return "violet" };
+    // Reds near pink are named by lightness alone.
+    match () {
+        _ if nth == 0 => {
+            if l > *light {
+                bright
             } else {
-                "crimson"
+                clear
             }
         }
-        h if h < 45.0 => {
-            if dark {
-                "dark red"
-            } else if soft {
-                "dusty rose"
-            } else if l > 68.0 {
-                "salmon"
-            } else {
-                "red"
-            }
-        }
-        h if h < 72.0 => {
-            if dark {
-                "brown"
-            } else if soft {
-                "beige"
-            } else if l > 72.0 {
-                "peach"
-            } else {
-                "orange"
-            }
-        }
-        h if h < 100.0 => {
-            if dark {
-                "olive brown"
-            } else if soft {
-                "cream"
-            } else if l < 58.0 {
-                "ochre"
-            } else {
-                "yellow"
-            }
-        }
-        h if h < 128.0 => {
-            if dark {
-                "olive"
-            } else if soft {
-                "sage"
-            } else {
-                "yellow-green"
-            }
-        }
-        h if h < 175.0 => {
-            if dark {
-                "dark green"
-            } else if soft {
-                "grey-green"
-            } else {
-                "green"
-            }
-        }
-        h if h < 215.0 => {
-            if dark {
-                "dark teal"
-            } else if soft {
-                "grey-teal"
-            } else {
-                "teal"
-            }
-        }
-        h if h < 255.0 => {
-            if dark {
-                "slate"
-            } else if soft {
-                "blue-grey"
-            } else {
-                "sky blue"
-            }
-        }
-        h if h < 300.0 => {
-            if dark {
-                "navy"
-            } else if soft {
-                "blue-grey"
-            } else {
-                "blue"
-            }
-        }
-        _ => {
-            if dark {
-                "dark purple"
-            } else if soft {
-                "mauve"
-            } else {
-                "violet"
-            }
-        }
+        _ if l < 38.0 => dark,
+        _ if c < 22.0 => pale,
+        _ if l >= *light => bright,
+        _ => clear,
     }
 }
 
