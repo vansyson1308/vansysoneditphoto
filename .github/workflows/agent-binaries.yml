@@ -240,8 +240,13 @@ jobs:
           $cli = Join-Path $env:MAGICPIC_HOME 'bin\magicpic-cli.exe'
           & $cli mcp register --client claude-code
           & $cli mcp status --client claude-code
+          # The app is not running here, so doctor reports that (exit 1); both servers must still initialize.
           $doctor = (& $cli doctor | Out-String) | ConvertFrom-Json
+          $doctor.problems
+          if (@($doctor.servers).Count -ne 2) { throw 'doctor did not check both servers' }
           foreach ($s in $doctor.servers) { if (-not $s.initialize) { throw "server $($s.name) did not initialize" } }
+          # Without this the step ends with doctor's exit code.
+          exit 0
 
   publish:
     name: attach to the release
