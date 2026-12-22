@@ -85,7 +85,7 @@ checksum does not match, copies both programs into `~/.magicpic/bin`, and runs
   "photos": "C:\\Users\\Ann\\Pictures\\MagicPic",
   "port": 7878,
   "tokenFile": "C:\\Users\\Ann\\.magicpic\\control.token",
-  "version": "0.23.0"
+  "version": "0.24.0"
 }
 ```
 
@@ -174,7 +174,7 @@ Expected (shortened):
 ```json
 {
   "ok": true,
-  "cli": {"version": "0.23.0", "path": "…"},
+  "cli": {"version": "0.24.0", "path": "…"},
   "app": {"exists": true, "launcherExists": true, "path": "…"},
   "control": {"port": 7878, "listening": true, "tokenFileExists": true, "authenticated": true, "documents": 0},
   "roots": [{"path": "…/Pictures/MagicPic", "exists": true, "writable": true, "read": true, "write": true}],
