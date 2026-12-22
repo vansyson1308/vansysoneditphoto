@@ -70,13 +70,21 @@ pub(crate) fn change_of(a: &Shot, b: &Shot, weight: Option<&[f32]>) -> Result<Ch
 
 pub(crate) fn change_json(c: &Change) -> Value {
     let pc = |v: f32| round(v * 100.0, 2);
-    json!({
+    let mut v = json!({
         "meanDeltaE": round(c.mean_delta_e, 2), "p95DeltaE": round(c.p95_delta_e, 1), "maxDeltaE": round(c.max_delta_e, 1), "changedPercent": pc(c.changed),
         "lightness": round(c.lightness, 1), "greenToMagenta": round(c.a, 1), "blueToYellow": round(c.b, 1),
         "chromaRatio": round(c.chroma, 2), "hueTurnDegrees": round(c.hue, 1), "contrastRatio": round(c.contrast, 2), "localContrastRatio": round(c.local_contrast, 2),
         "textureRatio": round(c.texture, 2), "newPureWhitePercent": pc(c.new_white), "newPureBlackPercent": pc(c.new_black), "halo": round(c.halo, 1),
         "hardEdgePercent": pc(c.hard_edge),
-    })
+    });
+    // What did not change is not worth reading.
+    if let Some(o) = v.as_object_mut() {
+        o.retain(|k, v| {
+            let still = if k.ends_with("Ratio") { 1.0 } else { 0.0 };
+            matches!(k.as_str(), "meanDeltaE" | "p95DeltaE" | "changedPercent" | "lightness") || v.as_f64() != Some(still)
+        });
+    }
+    v
 }
 
 /// A reason to look.
@@ -115,8 +123,14 @@ impl Findings<'_> {
     }
 }
 
+/// Fine texture kept, against what a change of tone alone explains: a curve that is flat in the
+/// highlights takes texture and local contrast down together, a blur takes only the texture.
+fn kept_texture(c: &Change) -> f32 {
+    c.texture / c.local_contrast.clamp(0.4, 1.0)
+}
+
 /// Things about the whole frame.
-fn frame_findings(f: &mut Findings, c: &Change, before: &Photo, after: &Photo, size: [f64; 2]) -> Result<()> {
+fn frame_findings(f: &mut Findings, c: &Change, before: &Photo, after: &Photo, size: [f64; 2], masked: bool) -> Result<()> {
     let pc = |v: f32| round(v * 100.0, 2);
     if c.mean_delta_e < 0.4 && c.p95_delta_e < 1.5 {
         f.add("barely-visible", &[], "The edit can hardly be seen.", format!("mean ΔE {}, 95 % of the picture under {}", round(c.mean_delta_e, 2), round(c.p95_delta_e, 1)), "Either that is right and the picture needed nothing (photo.finish with noEdit), or the plan does not do what it is for.");
@@ -140,16 +154,18 @@ fn frame_findings(f: &mut Findings, c: &Change, before: &Photo, after: &Photo, s
     if c.chroma > 1.3 && v1.mean_chroma > 12.0 || v1.vivid > v0.vivid + 0.08 {
         f.add("more-saturated", &[], "Colours are clearly stronger.", format!("mean chroma x{}, strongly coloured share {} % → {} %", round(c.chroma, 2), pc(v0.vivid), pc(v1.vivid)), "Look at skin, sky and foliage. If only one colour should speak, quieten the others instead.");
     }
-    if c.halo > 3.0 {
-        f.add("halo", &[], "Light or dark borders along strong edges.", format!("about {} L*", round(c.halo, 1)), "Look along the skyline and outlines at full size; lower the radius or strength of sharpening, clarity or shadow recovery.");
+    // Without a mask, only sharpening, clarity and the like can leave a border on calm ground.
+    let glow = !masked && c.hard_edge > 0.01 && c.texture >= 0.7;
+    if c.halo > 3.0 || glow {
+        f.add("halo", &[], "Light or dark borders along strong edges.", format!("about {} L* at strong edges; {} % of the picture is calm ground with a border on it", round(c.halo, 1), pc(c.hard_edge)), "Look along the skyline and outlines at full size; lower the radius or strength of sharpening, clarity or shadow recovery.");
     }
-    if c.hard_edge > 0.0004 {
+    if masked && c.hard_edge > 0.001 {
         let side = size[0].max(size[1]) * 0.2;
         let at = [f64::from(c.hard_edge_at[0]) * size[0], f64::from(c.hard_edge_at[1]) * size[1]];
-        f.add("mask-edge", &[], "An adjustment has a hard edge where the picture has none.", format!("{} % of the picture", pc(c.hard_edge)), "Look at the mask (photo.view {\"show\":\"mask\"}); feather or refine it with photo.revise.").place =
+        f.add("mask-edge", &[], "The edge of an adjustment shows where the picture itself is calm.", format!("{} % of the picture", pc(c.hard_edge)), "Look there, then at the mask (photo.view {\"show\":\"mask\"}). Follow the subject's outline (a narrower shape, \"light\" or \"color\" inside \"all\", then \"refine\"), or feather it wide enough to disappear.").place =
             Some([(at[0] - side / 2.0).max(0.0), (at[1] - side / 2.0).max(0.0), side, side].map(f64::round));
     }
-    if c.texture < 0.7 {
+    if c.texture < 0.7 && kept_texture(c) < 0.8 {
         f.add("less-texture", &[Accept::Blur], "Fine texture was smoothed away.", format!("x{}", round(c.texture, 2)), "Look at skin, hair and cloth at full size.");
     } else if c.texture > 1.7 {
         f.add("more-texture", &[Accept::Grain, Accept::Texture], "Fine texture is much stronger: sharpening, or noise brought up with the shadows.", format!("x{}", round(c.texture, 2)), "Look at smooth areas (sky, skin, walls) at full size.");
@@ -159,8 +175,10 @@ fn frame_findings(f: &mut Findings, c: &Change, before: &Photo, after: &Photo, s
         Realism::Natural => Some(11.0),
         _ => None,
     };
+    // Without its colours a picture is far from the original in every number but not in kind.
+    let far_by = if v1.mean_chroma < 2.0 && v0.mean_chroma > 5.0 { c.lightness.abs() } else { c.mean_delta_e };
     if let Some(far) = far
-        && c.mean_delta_e > far
+        && far_by > far
     {
         f.add("far-from-original", &[], "The picture moved a long way for the realism that was asked for.", format!("mean ΔE {}", round(c.mean_delta_e, 1)), "Compare side by side. photo.revise {\"overall\":0.7} takes everything down together.");
     }
@@ -248,13 +266,13 @@ fn element_findings(f: &mut Findings, e: &Element, before: &Shot, after: &Shot, 
                 }
             }
             Protect::Texture => {
-                if !(0.78..=1.6).contains(&c.texture) {
+                if c.texture > 1.6 || c.texture < 0.78 && kept_texture(&c) < 0.85 {
                     let how = if c.texture < 1.0 { "smoother" } else { "harsher" };
                     hit(f, "texture-changed", format!("The surface of “{name}” is {how} than it was."), format!("fine texture x{}", round(c.texture, 2)), "Look at it at full size; lower the strength there.");
                 }
             }
             Protect::Identity => {
-                if c.texture < 0.75 {
+                if c.texture < 0.75 && kept_texture(&c) < 0.85 {
                     hit(f, "identity-smoothed", format!("“{name}” lost the texture that makes them themselves."), format!("fine texture x{}", round(c.texture, 2)), "Reduce the smoothing until skin reads as skin at full size.");
                 }
                 if m1[0] - m0[0] > 7.0 && m1[1] - m0[1] < -1.0 {
@@ -335,13 +353,14 @@ fn face_findings(f: &mut Findings, r: &Record, before: &Shot, after: &Shot, size
     Ok(())
 }
 
-/// Every finding about `after` against `before`: same canvas.
-fn compare(cmd: &str, s: &Session, r: &Record, doc: &Document, before: &Shot, after: &Shot) -> Result<(Vec<Finding>, Vec<Value>, Change)> {
+/// Every finding about `after` against `before`: same canvas. `made` is the document `after` shows.
+fn compare(cmd: &str, s: &Session, r: &Record, doc: &Document, before: &Shot, after: &Shot, made: &Document) -> Result<(Vec<Finding>, Vec<Value>, Change)> {
     let size = [f64::from(doc.size.width), f64::from(doc.size.height)];
     let (p0, p1) = (before.photo()?, after.photo()?);
     let whole = measure::change(&p0, &p1, None).map_err(unmeasurable)?;
     let mut f = Findings { brief: &r.brief, list: Vec::new() };
-    frame_findings(&mut f, &whole, &p0, &p1, size)?;
+    let masked = made.walk().iter().any(|(_, _, l)| l.visible && l.mask.as_ref().is_some_and(|m| m.enabled && m.surface.tile_count() > 0));
+    frame_findings(&mut f, &whole, &p0, &p1, size, masked)?;
     let (a0, a1) = (measure::attention(&p0).map_err(unmeasurable)?, measure::attention(&p1).map_err(unmeasurable)?);
     let pull = |map: &[f32], w: &[f32]| {
         let all = map.iter().map(|v| f64::from(*v)).sum::<f64>() / map.len().max(1) as f64;
@@ -383,11 +402,11 @@ fn compare(cmd: &str, s: &Session, r: &Record, doc: &Document, before: &Shot, af
 }
 
 /// Findings of a rehearsal, for `photo.plan` and `photo.explore`.
-pub(crate) fn rehearsal_findings(cmd: &str, s: &Session, r: &Record, doc: &Document, before: &Shot, after: &Shot, _made: &Document) -> Result<Vec<Finding>> {
+pub(crate) fn rehearsal_findings(cmd: &str, s: &Session, r: &Record, doc: &Document, before: &Shot, after: &Shot, made: &Document) -> Result<Vec<Finding>> {
     if before.w != after.w || before.h != after.h {
         return Ok(Vec::new());
     }
-    Ok(compare(cmd, s, r, doc, before, after)?.0)
+    Ok(compare(cmd, s, r, doc, before, after, made)?.0)
 }
 
 // --- verdicts ------------------------------------------------------------------------------
@@ -507,7 +526,7 @@ fn review(s: &mut Session, p: &Value) -> Result<Value> {
         }
         Some(base) => {
             let was = look::shot(REVIEW, base, None, look::MEASURE_SIDE)?;
-            let (findings, elements, whole) = compare(REVIEW, s, &r, &doc, &was, &now)?;
+            let (findings, elements, whole) = compare(REVIEW, s, &r, &doc, &was, &now, &doc)?;
             let work = weigh(REVIEW, &r, &doc)?;
             let idle: Vec<String> = work.iter().filter(|w| w["hardlyVisible"] == true).filter_map(|w| w["operation"].as_str().map(str::to_string)).collect();
             out.insert("compared".into(), change_json(&whole));
@@ -588,16 +607,25 @@ fn check(s: &mut Session, p: &Value) -> Result<Value> {
     let same_shape = (shape(da) / shape(db) - 1.0).abs() <= slack;
     let mut change = Value::Null;
     if same_shape {
-        let side = look::MEASURE_SIDE.min(db.size.width.max(db.size.height)).min(da.size.width.max(da.size.height));
-        let (x, y) = (look::shot(CHECK, da, None, side)?, look::shot(CHECK, db, None, side)?);
-        let (x, y) = fit(x, y);
+        let long = db.size.width.max(db.size.height).min(da.size.width.max(da.size.height));
         // The copy has no transparency where the format holds none: compare on white paper.
-        let c = change_of(&on_white(x), &on_white(y), None)?;
+        let at = |side: u32| -> Result<Change> {
+            let (x, y) = fit(look::shot(CHECK, da, None, side)?, look::shot(CHECK, db, None, side)?);
+            change_of(&on_white(x), &on_white(y), None)
+        };
+        // Compression changes single pixels, a wrong profile changes areas. Reduced to a quarter,
+        // the first averages out and the second stays.
+        let side = (long / 4).clamp(64, look::MEASURE_SIDE).min(long);
+        let c = at(side)?;
+        let fine = at(long.min(look::MEASURE_SIDE))?;
         let limit = want.delta_e.unwrap_or(2.0);
         if !(c.mean_delta_e <= limit) {
             problems.push(format!("the copy differs from the master by a mean ΔE of {}, more than {limit}: look for a profile that was not embedded or not converted", round(c.mean_delta_e, 2)));
         }
-        change = json!({"meanDeltaE": round(c.mean_delta_e, 2), "p95DeltaE": round(c.p95_delta_e, 2), "maxDeltaE": round(c.max_delta_e, 1), "allowedMean": limit, "comparedAt": [side]});
+        if fine.mean_delta_e > 6.0 && fine.mean_delta_e > 2.0 * c.mean_delta_e {
+            problems.push(format!("the copy is strongly compressed (single pixels differ by a mean ΔE of {}): look at smooth areas and fine edges, or raise `quality`", round(fine.mean_delta_e, 1)));
+        }
+        change = json!({"meanDeltaE": round(c.mean_delta_e, 2), "p95DeltaE": round(c.p95_delta_e, 2), "maxDeltaE": round(c.max_delta_e, 1), "allowedMean": limit, "comparedAtSide": side, "singlePixelsMeanDeltaE": round(fine.mean_delta_e, 2)});
     } else {
         problems.push("the copy has another shape than the master, so the pictures were not compared".into());
     }
@@ -682,7 +710,7 @@ fn finish(s: &mut Session, p: &Value) -> Result<Value> {
     let changes: Vec<Value> = applied
         .iter()
         .flat_map(|p| p.applied.iter().filter(|a| !a.removed).filter_map(|a| p.operation(&a.operation)))
-        .map(|o| json!({"operation": o.id, "why": o.purpose, "layer": o.name, "strength": o.opacity}))
+        .map(|o| json!({"operation": o.id, "why": o.purpose, "strength": round(o.opacity, 2)}))
         .collect();
     let taken_back: Vec<&str> = applied.iter().flat_map(|p| p.applied.iter().filter(|a| a.removed)).map(|a| a.operation.as_str()).collect();
     let summary = clip_text(&summary, 2000);

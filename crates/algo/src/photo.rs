@@ -79,8 +79,9 @@ impl<'a> Photo<'a> {
 }
 
 /// `v` rounded to `places` decimals, for readable results. A value that is not a number is 0.
-pub fn round(v: f32, places: i32) -> f32 {
-    let k = 10f32.powi(places);
+/// Rounded for a reply, as an `f64`: an `f32` 0.55 would be written as 0.550000011920929.
+pub fn round(v: impl Into<f64>, places: i32) -> f64 {
+    let (v, k) = (v.into(), 10f64.powi(places));
     if v.is_finite() { (v * k).round() / k } else { 0.0 }
 }
 
@@ -834,6 +835,9 @@ pub fn detail(p: &Photo) -> Result<Detail, PhotoError> {
 
 // --- comparing -----------------------------------------------------------------------------
 
+/// Colour difference across which the edge of an adjustment begins to show on a plain ground.
+const EDGE_STEP: f32 = 1.8;
+
 /// What changed between two versions of a picture (or of one area of it).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -871,7 +875,7 @@ pub struct Change {
     /// Share of pixels where the change itself has a hard edge although the picture has none
     /// there: a mask that shows.
     pub hard_edge: f32,
-    /// Where most of `hard_edge` lies, as fractions of the frame.
+    /// Where `hard_edge` is strongest, as fractions of the frame.
     pub hard_edge_at: [f32; 2],
 }
 
@@ -918,7 +922,8 @@ pub fn change(before: &Photo, after: &Photo, weight: Option<&[f32]>) -> Result<C
     };
     let end = |p: &Photo, i: usize, white: bool| p.rgb[i][..3].iter().all(|v| if white { *v >= 1.0 - END } else { *v <= END });
     let newly = |white: bool| share(picked.iter().filter(|&&i| end(after, i, white) && !end(before, i, white)).count(), n);
-    let (halo, hard_edge, hard_edge_at) = borders(&l0, &l1, &m0, w, h, &mine);
+    let halo = halo(&l0, &l1, &m0, w, h, &mine);
+    let (hard_edge, hard_edge_at) = shown_edges(before, after, &mine);
     Ok(Change {
         mean_delta_e: (de.iter().map(|v| f64::from(*v)).sum::<f64>() / nf) as f32,
         p95_delta_e: quantile(&de, 0.95),
@@ -940,8 +945,8 @@ pub fn change(before: &Photo, after: &Photo, weight: Option<&[f32]>) -> Result<C
     })
 }
 
-/// Halo strength and hard edges of the change itself (see [`Change`]).
-fn borders(l0: &[f32], l1: &[f32], m0: &[f32], w: usize, h: usize, mine: &dyn Fn(usize) -> bool) -> (f32, f32, [f32; 2]) {
+/// Halo strength (see [`Change`]).
+fn halo(l0: &[f32], l1: &[f32], m0: &[f32], w: usize, h: usize, mine: &dyn Fn(usize) -> bool) -> f32 {
     // What a tone curve alone would have done: the mean change at each lightness.
     let mut bins = [(0.0f64, 0u32); 51];
     let bin = |l: f32| ((l / 2.0) as usize).min(50);
@@ -969,28 +974,62 @@ fn borders(l0: &[f32], l1: &[f32], m0: &[f32], w: usize, h: usize, mine: &dyn Fn
         z.1 += 1;
     }
     let avg = |z: (f64, u64)| if z.1 > 0 { z.0 / z.1 as f64 } else { 0.0 };
-    let halo = if near.1 * 500 > l0.len() as u64 { (avg(near) - avg(far)).max(0.0) as f32 } else { 0.0 };
-    // A hard edge of the change: it steps by over 2.5 L* within two pixels where the picture
-    // itself moves by less than half of that.
-    let (mut hits, mut seen, mut at) = (0u64, 0u64, [0.0f64; 2]);
-    for y in 0..h.saturating_sub(2) {
-        for x in 0..w.saturating_sub(2) {
+    if near.1 * 500 > l0.len() as u64 { (avg(near) - avg(far)).max(0.0) as f32 } else { 0.0 }
+}
+
+/// Where an adjustment shows as a shape of its own: its strength steps by more than
+/// [`EDGE_STEP`] across 1.5 % of the longer side, at a place where the picture itself is calm.
+/// Returns the share of such pixels and the place of the strongest.
+///
+/// A tone curve or a stronger colour over the whole frame steps only where the picture does, and
+/// a wide feather steps too little; a box laid on a plain sky does both.
+fn shown_edges(before: &Photo, after: &Photo, mine: &dyn Fn(usize) -> bool) -> (f32, [f32; 2]) {
+    let (w, h) = (before.width, before.height);
+    let reach = ((w.max(h) as f32 * 0.015).round() as usize).max(3);
+    let nothing = (0.0, [0.5, 0.5]);
+    if w <= reach || h <= reach {
+        return nothing;
+    }
+    let r = (reach / 4).max(1);
+    let soft = |v: &dyn Fn(usize) -> f32| box_mean(&(0..w * h).map(v).collect::<Vec<_>>(), w, h, r);
+    let change = [0, 1, 2].map(|c| soft(&|i| after.lab[i][c] - before.lab[i][c]));
+    let base = [0, 1, 2].map(|c| soft(&|i| before.lab[i][c]));
+    // Grain and leaves hide an edge: how far pixels lie from their surroundings.
+    let busy = {
+        let l = before.lightness();
+        let m = box_mean(&l, w, h, r);
+        box_mean(&l.iter().zip(&m).map(|(a, b)| (a - b).abs()).collect::<Vec<_>>(), w, h, reach)
+    };
+    let step = |v: &[Vec<f32>; 3], i: usize, j: usize| v.iter().map(|c| (c[j] - c[i]).powi(2)).sum::<f32>().sqrt();
+    let (mut hits, mut seen, mut most) = (0u64, 0u64, (0.0f32, 0usize));
+    for y in 0..h - reach {
+        for x in 0..w - reach {
             let i = y * w + x;
             if !mine(i) {
                 continue;
             }
             seen += 1;
-            let step = |v: &dyn Fn(usize) -> f32| (v(i + 2) - v(i)).abs().max((v(i + 2 * w) - v(i)).abs());
-            let changed = step(&|j| l1[j] - l0[j]);
-            if changed > 2.5 && step(&|j| l0[j]) < changed * 0.5 {
+            let shows = [i + reach, i + reach * w]
+                .into_iter()
+                .filter(|j| mine(*j))
+                .filter_map(|j| {
+                    let d = step(&change, i, j);
+                    (d > EDGE_STEP && step(&base, i, j) < d * 0.5 && busy[i].max(busy[j]) < d * 0.6).then_some(d)
+                })
+                .fold(0.0f32, f32::max);
+            if shows > 0.0 {
                 hits += 1;
-                at[0] += x as f64;
-                at[1] += y as f64;
+                if shows > most.0 {
+                    most = (shows, i);
+                }
             }
         }
     }
-    let place = if hits > 0 { [(at[0] / hits as f64 / w as f64) as f32, (at[1] / hits as f64 / h as f64) as f32] } else { [0.5, 0.5] };
-    (halo, if seen > 0 { hits as f32 / seen as f32 } else { 0.0 }, place)
+    if hits == 0 {
+        return nothing;
+    }
+    let half = reach as f32 / 2.0;
+    (hits as f32 / seen.max(1) as f32, [((most.1 % w) as f32 + half) / w as f32, ((most.1 / w) as f32 + half) / h as f32])
 }
 
 // --- masks ---------------------------------------------------------------------------------

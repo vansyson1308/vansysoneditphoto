@@ -129,9 +129,8 @@ async fn one_sentence_becomes_a_reviewed_edit_with_a_checked_export() {
     assert!(listed.as_array().unwrap().iter().filter(|c| c["id"].as_str().unwrap().starts_with("photo.")).count() >= 15);
 
     json_of(&call(&client, "doc_open", json!({"path": "me.png"})).await);
-    let state = json_of(&call(&client, "doc_inspect", json!({})).await);
-    let revision = state["revision"].as_u64().unwrap();
     develop(&client).await;
+    let revision = json_of(&call(&client, "doc_inspect", json!({})).await)["revision"].as_u64().unwrap();
     assert_eq!(json_of(&call(&client, "doc_inspect", json!({})).await)["layers"].as_array().unwrap().len(), 1, "looking and planning changed nothing");
     look(&client, json!({"show": "plan"})).await;
 
@@ -143,7 +142,7 @@ async fn one_sentence_becomes_a_reviewed_edit_with_a_checked_export() {
     let state = json_of(&call(&client, "doc_inspect", json!({})).await);
     let layers = state["layers"].as_array().unwrap();
     assert_eq!(layers.len(), 4);
-    assert_eq!(layers.iter().filter(|l| l["hasMask"] == true).count(), 2, "two of them are local: {state}");
+    assert_eq!(layers.iter().filter(|l| l["hasMask"] == true).count(), 3, "every adjustment can be masked by hand later: {state}");
 
     // Look at before and after, and close up; then review what is really there.
     let (sheet, _) = look(&client, json!({"show": "compare"})).await;

@@ -96,11 +96,11 @@ pub(crate) fn fingerprint(s: &mut Session) -> Result<String> {
     Ok(f)
 }
 
-fn round3(v: [f32; 3], places: i32) -> [f32; 3] {
+fn round3(v: [f32; 3], places: i32) -> [f64; 3] {
     v.map(|x| round(x, places))
 }
 
-fn percent(v: f32) -> f32 {
+fn percent(v: f32) -> f64 {
     round(v * 100.0, 2)
 }
 

@@ -67,7 +67,7 @@ impl Thumb {
         let mut v = Vec::new();
         if self.focus.0 < 4.0 {
             v.push(format!("nothing in it is sharp at 1024 px (clearest part {}): blur, mist or a plain subject", round(self.focus.0, 1)));
-        } else if self.direction > 0.55 {
+        } else if !(0.45..=2.2).contains(&self.direction) {
             v.push(format!("detail runs mostly one way ({}): movement, or lines in the picture", round(self.direction, 2)));
         }
         if self.white > 0.05 {

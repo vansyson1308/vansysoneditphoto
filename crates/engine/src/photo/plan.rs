@@ -9,7 +9,7 @@
 
 use std::sync::Arc;
 
-use magicpic_algo::selection as sel;
+use magicpic_algo::{photo as measure, selection as sel};
 use magicpic_doc::{Document, Layer, LayerContent, LayerId, LayerMask};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map as Object, Value, json};
@@ -316,7 +316,7 @@ pub(crate) fn status_json(p: &Plan, doc: &Document, full: bool) -> Value {
                 .unwrap_or_default()
                 .iter()
                 .map(|m| match layer_of(doc, m) {
-                    Some(l) => json!({"id": l.id.0, "name": l.name, "visible": l.visible, "opacity": l.opacity, "changedByHand": state_of(l) != m.state}),
+                    Some(l) => json!({"id": l.id.0, "name": l.name, "visible": l.visible, "opacity": measure::round(l.opacity, 2), "changedByHand": state_of(l) != m.state}),
                     None => json!({"id": m.id, "name": m.name, "missing": true}),
                 })
                 .collect();
@@ -1299,7 +1299,7 @@ fn revise(s: &mut Session, p: &Value) -> Result<Value> {
                 let d = doc_of(s)?;
                 a.layers = ids.iter().filter_map(|id| d.layer(*id)).map(|l| MadeLayer { id: l.id.0, name: l.name.clone(), state: state_of(l) }).collect();
             }
-            done.push(json!({"operation": op.id, "now": "changed", "opacity": op.opacity}));
+            done.push(json!({"operation": op.id, "now": "changed", "opacity": measure::round(op.opacity, 2)}));
         }
         for op in &added {
             let m = match &op.mask {
@@ -1422,7 +1422,8 @@ fn explore(s: &mut Session, p: &Value) -> Result<Value> {
         let tried = rehearse(s, EXPLORE, &doc, &d.operations, &shot, &r).map_err(|e| bad(EXPLORE, format!("direction `{}`: {e}", d.id)))?;
         cells.push(look::display(EXPLORE, s, &tried.after, region, cell)?);
         let after = look::shot(EXPLORE, &tried.after, None, look::MEASURE_SIDE)?;
-        let findings = super::review::rehearsal_findings(EXPLORE, s, &r, &doc, &shot, &after, &tried.after)?;
+        // An empty direction is the picture as it is: nothing to look for.
+        let findings = if d.operations.is_empty() { Vec::new() } else { super::review::rehearsal_findings(EXPLORE, s, &r, &doc, &shot, &after, &tried.after)? };
         out.push(json!({
             "number": i + 2, "id": d.id, "name": d.name, "intention": d.intention,
             "change": super::review::change_json(&super::review::change_of(&shot, &after, None)?), "findings": findings, "warnings": tried.ran.warnings,

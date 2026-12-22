@@ -785,3 +785,42 @@ fn wrong_parameters_are_errors_that_help() {
     assert!(fails(&mut s, "photo.annotate", json!({"elements": [{"id": "x", "area": {"box": [5000, 0, 10, 10]}}]})).contains("fraction"));
     assert_eq!(s.active().unwrap().doc.layers.len(), 1);
 }
+
+/// Both came from a photograph of a rocket at dusk: a softly edged box round the subject glowed
+/// and was not reported, and a filter without a mask was called a mask's edge.
+#[test]
+fn a_box_that_glows_on_a_plain_sky_is_reported_and_not_an_unmasked_change() {
+    let mut s = paint(8, |x, y| if (112..128).contains(&x) && y > 40 { [0.8, 0.78, 0.7] } else { [0.13, 0.18, 0.3].map(|v| v + y as f32 * 0.0003 + grain(x, y) * 0.004) });
+    run(&mut s, "photo.begin", json!({"request": "make this beautiful"}));
+    run(&mut s, "photo.annotate", json!({"elements": [{"id": "rocket", "role": "subject", "area": {"box": [96, 30, 48, 130]}}]}));
+    let one = |name: &str, op: Value| json!({"name": name, "intention": name, "operations": [op]});
+    let curve = json!({"points": [[0, 0], [100, 140], [255, 255]]});
+    let v = run(&mut s, "photo.explore", json!({"directions": [
+        one("box", json!({"id": "a", "purpose": "light", "kind": "curves", "params": curve, "mask": {"element": "rocket", "feather": 2}})),
+        one("fitted", json!({"id": "a", "purpose": "light", "kind": "curves", "params": curve, "mask": {"all": [{"element": "rocket"}, {"light": [50, 100]}]}})),
+        one("clarity", json!({"id": "a", "purpose": "crisp", "kind": "filter", "params": {"filter": "filter.sharpen.unsharpMask", "amount": 200, "radius": 6, "threshold": 0}})),
+        {"name": "as it is", "intention": "nothing", "operations": []}]}));
+    let ids = |i: usize| -> Vec<&str> { v["directions"][i]["findings"].as_array().unwrap().iter().filter_map(|f| f["id"].as_str()).collect() };
+    assert!(ids(0).contains(&"mask-edge"), "{v}");
+    assert!(!ids(1).contains(&"mask-edge"), "{v}");
+    assert!(ids(2).contains(&"halo") && !ids(2).contains(&"mask-edge"), "{v}");
+    assert!(ids(3).is_empty(), "{v}");
+}
+
+/// Found with a portrait and with black and white: a curve that eases the bright tones was called
+/// smoothed skin, and every picture without colour “far from the original”.
+#[test]
+fn a_tone_curve_is_not_called_smoothing_and_black_and_white_is_not_called_too_much() {
+    let mut s = paint(8, window);
+    run(&mut s, "photo.begin", json!({"request": "a timeless portrait"}));
+    run(&mut s, "photo.annotate", json!({"elements": [{"id": "face", "role": "subject", "area": {"ellipse": FACE}, "protect": ["identity", "texture"]}]}));
+    let one = |name: &str, op: Value| json!({"name": name, "intention": name, "operations": [op]});
+    let v = run(&mut s, "photo.explore", json!({"directions": [
+        one("softer light", json!({"id": "a", "purpose": "ease the bright side", "kind": "curves", "params": {"points": [[0, 40], [255, 225]]}})),
+        one("monochrome", json!({"id": "a", "purpose": "only light", "kind": "blackWhite", "params": {"reds": 60}})),
+        one("smoothed", json!({"id": "a", "purpose": "smooth", "kind": "filter", "params": {"filter": "filter.blur.gaussianBlur", "radius": 2}}))]}));
+    let ids = |i: usize| -> Vec<&str> { v["directions"][i]["findings"].as_array().unwrap().iter().filter_map(|f| f["id"].as_str()).collect() };
+    assert!(!ids(0).iter().any(|f| ["identity-smoothed", "texture-changed", "less-texture"].contains(f)), "{v}");
+    assert!(!ids(1).contains(&"far-from-original"), "{v}");
+    assert!(ids(2).contains(&"identity-smoothed"), "{v}");
+}

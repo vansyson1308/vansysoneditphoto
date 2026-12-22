@@ -173,6 +173,7 @@ fn smoothing_flattening_and_hard_masks_each_show_in_their_own_number() {
     let soft = Pic::new(200, 150, |x, y| [base(x, y) + 12.0 * (1.0 - ((x as f32 - 100.0).hypot(y as f32 - 75.0) / 70.0)).clamp(0.0, 1.0), 12.0, 12.0]);
     let soft = change(&before.photo(), &soft.photo(), None).unwrap();
     assert!(hard.hard_edge > 0.005 && soft.hard_edge < hard.hard_edge / 10.0, "{hard:?} {soft:?}");
+    assert!((c_at(&hard)[0] - 0.5).abs() < 0.25 && (c_at(&hard)[1] - 0.5).abs() < 0.3, "{hard:?}");
     // Warmer, more colourful.
     let warm = Pic::new(200, 150, |x, y| [base(x, y), 14.0, 22.0]);
     let c = change(&before.photo(), &warm.photo(), None).unwrap();
@@ -242,4 +243,33 @@ fn aspects_are_read_as_people_write_them() {
     for bad in ["", "4:0", "0:4", "abc", "nan", "1:-2", "1e9"] {
         assert_eq!(Aspect::parse(bad), None, "{bad}");
     }
+}
+
+fn c_at(c: &Change) -> [f32; 2] {
+    c.hard_edge_at
+}
+
+/// Found on a photograph: a rectangle lifted by 4 L* with a soft border of ten pixels glowed
+/// around a rocket on a plain evening sky, and no pixel-to-pixel step gave it away.
+#[test]
+fn a_softly_edged_box_on_a_plain_sky_is_seen_and_a_change_of_the_whole_is_not() {
+    let sky = |x: usize, y: usize| 18.0 + y as f32 * 0.03 + 0.8 * noise(x, y);
+    let tower = |x: usize| (300..330).contains(&x);
+    let before = Pic::new(640, 420, |x, y| if tower(x) { [80.0, 2.0, 8.0] } else { [sky(x, y), 0.0, -24.0] });
+    let ramp = |d: f32| (d / 10.0).clamp(0.0, 1.0);
+    let glow = |x: usize, y: usize| {
+        let (x, y) = (x as f32, y as f32);
+        ramp(x - 270.0).min(ramp(360.0 - x)).min(ramp(y - 100.0))
+    };
+    let boxed = Pic::new(640, 420, |x, y| if tower(x) { [84.0, 2.0, 8.0] } else { [sky(x, y) + 4.0 * glow(x, y), 0.0, -24.0] });
+    let c = change(&before.photo(), &boxed.photo(), None).unwrap();
+    assert!(c.hard_edge > 0.003, "{c:?}");
+    // The same lift kept to the tower ends where the picture has its own edge.
+    let fitted = Pic::new(640, 420, |x, y| if tower(x) { [84.0, 2.0, 8.0] } else { [sky(x, y), 0.0, -24.0] });
+    assert_eq!(change(&before.photo(), &fitted.photo(), None).unwrap().hard_edge, 0.0);
+    // So does a strong change of everything, and a wide, slow darkening shows no edge.
+    let vivid = Pic::new(640, 420, |x, y| if tower(x) { [92.0, 3.0, 13.0] } else { [sky(x, y) * 1.8 + 8.0, 0.0, -40.0] });
+    assert_eq!(change(&before.photo(), &vivid.photo(), None).unwrap().hard_edge, 0.0);
+    let vignette = Pic::new(640, 420, |x, y| if tower(x) { [80.0, 2.0, 8.0] } else { [sky(x, y) - 10.0 * (x as f32 / 640.0), 0.0, -24.0] });
+    assert_eq!(change(&before.photo(), &vignette.photo(), None).unwrap().hard_edge, 0.0);
 }
