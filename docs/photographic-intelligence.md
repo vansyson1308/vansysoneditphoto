@@ -216,7 +216,25 @@ What these runs changed in the program:
 
 ## Speed
 
-PERF_HERE
+Measured over MCP on 22 December 2026 with a release build, four cores and 16 GB, on a 24-megapixel
+JPEG (a small photograph enlarged, with noise added). One run each; expect other numbers elsewhere.
+
+| Step | Seconds |
+|---|---|
+| Open the JPEG | 0.30 |
+| `photo.begin` (with its measurements) | 0.61 |
+| `photo.view`, 1024 px, and a region at full size | 0.10, 0.03 |
+| `photo.measure` | 0.79 |
+| `photo.plan`: three operations, two masks, one refined | 7.2 |
+| `photo.apply` of that plan | 5.2 |
+| `photo.view {"show":"compare"}` | 0.26 |
+| `photo.review` | 1.6 |
+| `photo.revise` of a strength | 1.1 |
+| `photo.explore`, three directions | 12.8 |
+| `photos_sheet`, twelve 24-megapixel files, first time and again | 5.7, 0.09 |
+
+The process held 1.6 GB at most. Working out a mask at full size, above all with `refine`, is most
+of a plan. Making a filter layer again after a change below it costs what the filter costs.
 
 ## Structure
 
