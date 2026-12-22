@@ -70,6 +70,24 @@ document, so it cannot end up in an export.
 How these came from a text about learning to see, and what was deliberately left out, is in
 [`docs/seeing.md`](docs/seeing.md).
 
+### Everyone can cook: photographs developed from one sentence
+
+Say "make this beautiful", or "ảnh này chỉnh cho đẹp hơn giúp mình". The agent you connected
+looks at the photograph, notes what it is about and what must not be harmed, plans a few edits
+with a reason each, makes them as real layers, looks again, takes back what was not needed, and
+tells you in ordinary words what changed.
+
+- **MagicPic measures, the agent sees, you decide.** No beauty score, no ranking, no preset
+  poured over every picture. Darkness, blur or warmth that you want stays.
+- **People stay themselves.** Skin keeps its colour and texture; a review reports where it did not.
+- **"The colour is lovely, but the skin looks fake"** changes only the skin.
+- **Leaving a good photograph alone** is a result too.
+- Contact sheets and a written selection with reasons for a whole folder; nothing is deleted.
+
+[`docs/photographic-intelligence.md`](docs/photographic-intelligence.md) has the commands and the
+design, [`docs/vi/chinh-anh-bang-loi-noi.md`](docs/vi/chinh-anh-bang-loi-noi.md) the user guide
+(Vietnamese).
+
 ### An editor an agent can use safely
 
 `magicpic-cli mcp` is an [MCP](https://modelcontextprotocol.io) server. Connect Claude or
@@ -155,6 +173,8 @@ magicpic-cli --help
 |---|---|
 | [`docs/vi/cai-dat-va-ket-noi.md`](docs/vi/cai-dat-va-ket-noi.md) | Installing in Vietnamese: local install or a cloud session, a prompt that has Claude Code or Codex install it, updating |
 | [`docs/vi/art-of-seeing-va-mcp.md`](docs/vi/art-of-seeing-va-mcp.md) | User guide in Vietnamese: Seeing, connecting Claude and Codex, example prompts, what was verified |
+| [`docs/vi/chinh-anh-bang-loi-noi.md`](docs/vi/chinh-anh-bang-loi-noi.md) | User guide in Vietnamese: having photographs edited by saying what you want |
+| [`docs/photographic-intelligence.md`](docs/photographic-intelligence.md) | The `photo.*` commands: brief, observations, plans, masks, reviews |
 | [`docs/seeing.md`](docs/seeing.md) | The observation views, frames, variants, recipes and transactions |
 | [`docs/mcp.md`](docs/mcp.md) | The MCP tools, folders and permissions, guarded and atomic edits |
 | [`docs/control-protocol.md`](docs/control-protocol.md) | The control channel behind bridge mode |

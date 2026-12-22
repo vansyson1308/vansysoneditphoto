@@ -3,6 +3,9 @@
 Tài liệu này dành cho người dùng không chuyên lập trình. Phần kỹ thuật (tiếng Anh) nằm ở
 [`docs/seeing.md`](../seeing.md) và [`docs/mcp.md`](../mcp.md).
 
+Muốn chỉ nói một câu rồi nhận ảnh đã chỉnh: xem
+[Chỉnh ảnh bằng lời nói](chinh-anh-bang-loi-noi.md).
+
 Mỗi nhận định dưới đây ghi rõ mức kiểm chứng:
 
 - **ĐÃ CHẠY**: đã chạy thật và xem kết quả.

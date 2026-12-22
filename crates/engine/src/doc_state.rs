@@ -24,6 +24,9 @@ pub struct DocState {
     pub pcraft_cache: magicpic_io::PcraftExportCache,
     /// How much of `revision` came from view-only changes (channel eyes, targeting): pixel caches can ignore those.
     pub view_revision: u64,
+    /// The state a step that took the photo record out led to, while history holds it: redoing
+    /// that step must not bring the record along.
+    pub(crate) photo_forgotten: std::sync::Weak<Document>,
     /// Area changed since revision [`DocState::damage_from`] (None = assume everything changed):
     /// the latest revision's, or a whole command's when it made several.
     pub last_damage: Option<magicpic_geom::Rect>,
@@ -112,6 +115,7 @@ impl DocState {
             saved_revision: 1,
             pcraft_cache: Default::default(),
             view_revision: 0,
+            photo_forgotten: std::sync::Weak::new(),
             last_damage: None,
             damage_span: None,
             coalesce: None,

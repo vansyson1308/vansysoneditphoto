@@ -39,6 +39,7 @@ impl Session {
                 true
             }
             Some((mut d, layers)) => {
+                crate::photo::carry_record(&mut st.photo_forgotten, &st.doc, &mut d);
                 // Save As changes file identity outside history, just like the saved path.
                 if d.name != st.doc.name {
                     Arc::make_mut(&mut d).name.clone_from(&st.doc.name);
@@ -78,6 +79,7 @@ impl Session {
         st.coalesce = None;
         match st.history.redo(st.doc.clone()) {
             Some((mut d, layers)) => {
+                crate::photo::carry_record(&mut st.photo_forgotten, &st.doc, &mut d);
                 if d.name != st.doc.name {
                     Arc::make_mut(&mut d).name.clone_from(&st.doc.name);
                 }
@@ -129,6 +131,7 @@ impl Session {
             }
             return undone;
         };
+        crate::photo::carry_record(&mut st.photo_forgotten, &st.doc, &mut d);
         if d.name != st.doc.name {
             Arc::make_mut(&mut d).name.clone_from(&st.doc.name);
         }

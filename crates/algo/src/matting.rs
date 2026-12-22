@@ -92,6 +92,69 @@ impl RefineParams {
 
 /// Box mean with radius `r` (window clipped to the image, divided by the pixel count).
 pub fn box_mean(src: &[f32], w: usize, h: usize, r: usize) -> Vec<f32> {
+    #[cfg(not(target_arch = "wasm32"))]
+    return box_mean_threads(src, w, h, r);
+    #[cfg(target_arch = "wasm32")]
+    box_mean_serial(src, w, h, r)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn box_mean_threads(src: &[f32], w: usize, h: usize, r: usize) -> Vec<f32> {
+    use rayon::prelude::*;
+    if w == 0 || h == 0 {
+        return Vec::new();
+    }
+    let mut tmp = vec![0.0f32; w * h];
+    tmp.par_chunks_mut(w).zip(src.par_chunks(w)).for_each_init(
+        || vec![0.0f64; w + 1],
+        |pre, (out, row)| {
+            for (x, v) in row.iter().enumerate() {
+                pre[x + 1] = pre[x] + *v as f64;
+            }
+            for (x, o) in out.iter_mut().enumerate() {
+                let (lo, hi) = (x.saturating_sub(r), (x + r + 1).min(w));
+                *o = ((pre[hi] - pre[lo]) / (hi - lo) as f64) as f32;
+            }
+        },
+    );
+    // Down the columns in strips, each with its own running sums, so the threads share nothing and
+    // the sums of the whole picture never exist at once.
+    const STRIP: usize = 64;
+    let strips: Vec<Vec<f32>> = (0..w.div_ceil(STRIP))
+        .into_par_iter()
+        .map(|s| {
+            let x0 = s * STRIP;
+            let n = STRIP.min(w - x0);
+            let mut sum = vec![0.0f64; (h + 1) * n];
+            for y in 0..h {
+                for x in 0..n {
+                    sum[(y + 1) * n + x] = sum[y * n + x] + tmp[y * w + x0 + x] as f64;
+                }
+            }
+            let mut out = vec![0.0f32; h * n];
+            for y in 0..h {
+                let (lo, hi) = (y.saturating_sub(r), (y + r + 1).min(h));
+                let rows = (hi - lo) as f64;
+                for x in 0..n {
+                    out[y * n + x] = ((sum[hi * n + x] - sum[lo * n + x]) / rows) as f32;
+                }
+            }
+            out
+        })
+        .collect();
+    let mut out = tmp;
+    out.par_chunks_mut(w).enumerate().for_each(|(y, row)| {
+        for (to, strip) in row.chunks_mut(STRIP).zip(&strips) {
+            let n = to.len();
+            to.copy_from_slice(&strip[y * n..(y + 1) * n]);
+        }
+    });
+    out
+}
+
+/// [`box_mean`] on one thread: what a browser runs, and what the threaded one is tested against.
+#[cfg(any(test, target_arch = "wasm32"))]
+fn box_mean_serial(src: &[f32], w: usize, h: usize, r: usize) -> Vec<f32> {
     let mut tmp = vec![0.0f32; w * h];
     let mut pre = vec![0.0f64; w.max(h) + 1];
     for y in 0..h {
@@ -1277,6 +1340,15 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn box_mean_in_strips_is_bit_for_bit_the_serial_one() {
+        for (w, h, r) in [(1, 1, 3), (63, 5, 1), (64, 9, 2), (65, 40, 7), (200, 131, 30), (3, 150, 200)] {
+            let src: Vec<f32> = (0..w * h).map(|i| ((i * 7919) % 1009) as f32 / 1009.0).collect();
+            assert_eq!(box_mean(&src, w, h, r), box_mean_serial(&src, w, h, r), "{w}x{h} r{r}");
+        }
+        assert!(box_mean(&[], 0, 4, 2).is_empty());
     }
 
     #[test]

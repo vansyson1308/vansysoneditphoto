@@ -35,6 +35,7 @@ pub mod memory;
 pub mod memory_gate;
 pub mod new_layer;
 mod param_check;
+pub mod photo;
 mod pixels;
 pub mod prefs;
 pub mod preset_store;
@@ -227,6 +228,8 @@ pub struct Session {
     /// more than once). Writing `DocState::active_layer` directly bypasses it.
     active_layer_changes: u64,
     pub tools: ToolState,
+    /// What the photographic commands remember while the session runs (`photo.*`).
+    pub(crate) photo: photo::PhotoState,
     /// Log of executed commands (for action recording and debugging).
     pub journal: Vec<(String, Value)>,
     /// Text layer changed by the last journal entry, for folding Type tool keystrokes.

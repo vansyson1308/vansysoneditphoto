@@ -43,7 +43,7 @@ fn with_alpha(doc: &Document) -> PixelFormat {
 }
 
 /// A new pixel layer holding the composite of `doc`'s visible layers, rendered in bands.
-fn stamp_layer(doc: &Document, name: String) -> Result<Layer> {
+pub(crate) fn stamp_layer(doc: &Document, name: String) -> Result<Layer> {
     let fmt = with_alpha(doc);
     let mut layer = Layer::raster(name, fmt);
     *crate::pixels_mut(&mut layer)? = magicpic_compose::flatten_to_surface(doc, fmt, None);
@@ -51,7 +51,7 @@ fn stamp_layer(doc: &Document, name: String) -> Result<Layer> {
 }
 
 /// Make `id` the only selected layer and the active one.
-fn select_only(s: &mut Session, id: LayerId) {
+pub(crate) fn select_only(s: &mut Session, id: LayerId) {
     if let Some(st) = s.active_mut() {
         st.selected_layers = vec![id];
         st.active_layer = Some(id);

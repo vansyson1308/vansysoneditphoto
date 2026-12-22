@@ -1424,6 +1424,7 @@ fn build() -> Vec<CommandSpec> {
     v.extend(crate::analysis_cmds::specs());
     v.extend(crate::notes_cmds::specs());
     v.extend(crate::seeing_cmds::specs());
+    v.extend(crate::photo::specs());
     v.extend(crate::transaction_cmds::specs());
     v.extend(crate::font_library_cmds::specs());
     v.extend(crate::history_cmds::specs());

@@ -54,6 +54,21 @@ Năm chế độ quan sát cho thấy từng thuộc tính thị giác của ả
 - Không có gì chấm điểm ảnh hay chọn hộ bạn. Bạn có thể ghi lại phản ứng của chính mình vào
   từng biến thể.
 
+### Ai cũng nấu được: chỉnh ảnh từ một câu nói
+
+Bạn nói "ảnh này chỉnh cho đẹp hơn giúp mình". Agent đã kết nối nhìn ảnh, ghi lại ảnh nói về điều
+gì và những gì không được làm hỏng, lên kế hoạch vài thao tác có lý do, làm bằng lớp thật, nhìn
+lại, bớt chỗ thừa, rồi kể bằng lời thường những gì đã đổi.
+
+- **MagicPic đo, agent nhìn, bạn quyết định.** Không chấm điểm đẹp, không xếp hạng, không có
+  preset đổ lên mọi ảnh. Bóng tối, độ mờ hay sắc ấm bạn muốn giữ thì được giữ.
+- **Con người vẫn là chính họ.** Da giữ màu và kết cấu; phần kiểm tra báo chỗ nào bị mất.
+- **"Màu đẹp rồi nhưng da hơi giả"** thì chỉ phần da được sửa.
+- **Để yên một tấm ảnh đã đẹp** cũng là một kết quả.
+- Xem cả thư mục trên trang ảnh nhỏ và ghi lựa chọn kèm lý do; không tấm nào bị xóa.
+
+Hướng dẫn: [`docs/vi/chinh-anh-bang-loi-noi.md`](docs/vi/chinh-anh-bang-loi-noi.md).
+
 ### Một trình chỉnh ảnh mà agent dùng an toàn
 
 `magicpic-cli mcp` là một server [MCP](https://modelcontextprotocol.io). Nối Claude hoặc

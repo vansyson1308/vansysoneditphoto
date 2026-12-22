@@ -52,6 +52,7 @@ fn select_state(s: &mut Session, p: &Value) -> Result<Value> {
         let mut changed = if undoing { st.history.current_visibility().to_vec() } else { Vec::new() };
         let step = if undoing { st.history.undo(doc.clone()) } else { st.history.redo(doc.clone()) };
         let Some((mut d, l)) = step else { break };
+        crate::photo::carry_record(&mut st.photo_forgotten, &doc, &mut d);
         if keep_visibility {
             if !undoing {
                 changed = st.history.current_visibility().to_vec();

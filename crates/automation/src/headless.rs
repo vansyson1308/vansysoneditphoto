@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use magicpic_engine::jobs::{JobEvent, JobId, JobOutcome, Started};
+use magicpic_engine::photo::private::Remove;
 use magicpic_engine::{Session, command_specs, file_cmds};
 use magicpic_format::PcraftWriter;
 use magicpic_io::ExportOptions;
@@ -16,7 +17,7 @@ use crate::{AuthorizedWorkspace, AutomationError, files};
 fn untrusted(filesystem: Filesystem) -> Headless {
     let mut session = Session::new();
     session.authorize = Some(authorize_engine_step);
-    Headless { session, writers: HashMap::new(), filesystem, renderer: None, pending_diagnostics: Vec::new(), waited: HashMap::new() }
+    Headless { session, writers: HashMap::new(), filesystem, renderer: None, pending_diagnostics: Vec::new(), waited: HashMap::new(), thumbs: HashMap::new() }
 }
 
 enum Filesystem {
@@ -39,6 +40,8 @@ pub struct Headless {
     /// [`Headless::drain_diagnostics`] still reports them, whatever the renderer does with
     /// [`magicpic_io::BandRenderer::push_diagnostic`].
     pending_diagnostics: Vec<String>,
+    /// Pictures reduced for contact sheets ([`crate::photos`]).
+    pub(crate) thumbs: crate::photos::Thumbs,
 }
 
 /// A waited job's state, from [`Headless::job_poll`].
@@ -79,6 +82,7 @@ impl Headless {
             renderer: None,
             pending_diagnostics: Vec::new(),
             waited: HashMap::new(),
+            thumbs: HashMap::new(),
         }
     }
 
@@ -348,11 +352,33 @@ impl Headless {
     /// Save (`.pcraft` or any export format by extension). With no path,
     /// saves to the document's own path.
     pub fn save(&mut self, index: Option<usize>, path: Option<&Path>, format: Option<&str>, opts: &ExportOptions) -> Result<Value, AutomationError> {
+        self.save_without(index, path, format, opts, None)
+    }
+
+    /// [`Self::save`] of a copy that says less about its photographer: `remove` is left out of
+    /// the file, the open document keeps it, and the file does not become the document's own.
+    pub fn save_without(
+        &mut self,
+        index: Option<usize>,
+        path: Option<&Path>,
+        format: Option<&str>,
+        opts: &ExportOptions,
+        remove: Option<Remove>,
+    ) -> Result<Value, AutomationError> {
         let i = self.doc_index(index)?;
         let (stored_path, doc) = {
             let state = &self.session.documents()[i];
-            (state.path.clone(), state.doc.clone())
+            (
+                state.path.clone(),
+                match remove {
+                    None => state.doc.clone(),
+                    Some(what) => std::sync::Arc::new(magicpic_engine::photo::private::cleaned(&state.doc, what)),
+                },
+            )
         };
+        if remove.is_some() && path.is_none() {
+            return Err(AutomationError::BadRequest("a copy without its metadata needs a `path` of its own".into()));
+        }
         let target: PathBuf = match (path, stored_path.as_deref()) {
             (Some(p), _) => p.to_path_buf(),
             // Like the desktop's File › Save: without a new path, only a layered file is written
@@ -374,11 +400,30 @@ impl Headless {
             }
         };
         let target_text = target.to_str().ok_or_else(|| AutomationError::BadRequest("automation paths must be valid UTF-8".into()))?;
+        if remove.is_some() {
+            // What it leaves out can't be put back, so it never takes the place of a file: that
+            // could be the master or the photograph itself.
+            if self.exists_for_write(target_text) {
+                return Err(AutomationError::BadRequest(format!(
+                    "`{target_text}` is there already; a copy without its metadata never replaces a file. Choose a new name"
+                )));
+            }
+            let kind = format.map(|f| f.trim_start_matches('.').to_ascii_lowercase()).or_else(|| file_cmds::extension(target_text)).unwrap_or_default();
+            let inside = magicpic_engine::photo::private::embedded_originals(&doc);
+            if !inside.is_empty() && ["pcraft", "psd", "psb", "psdt", "ora", "xcf", "tif", "tiff"].contains(&kind.as_str()) {
+                return Err(AutomationError::BadRequest(format!(
+                    "a .{kind} file would keep the placed originals ({}) with their own camera data and place. Export a flat copy (.jpg, .png), or rasterize those layers first",
+                    inside.join(", ")
+                )));
+            }
+        }
         let mut verified: Option<(PathBuf, u64)> = None;
         let mut warnings = match &self.filesystem {
             Filesystem::Denied => return Err(AutomationError::BadRequest("automation filesystem access is not granted: write authority is absent".into())),
             Filesystem::TrustedLocal => {
-                let writer = self.writers.entry(doc.id.0).or_default();
+                // A copy with less in it has a writer of its own.
+                let mut once = PcraftWriter::default();
+                let writer = if remove.is_some() { &mut once } else { self.writers.entry(doc.id.0).or_default() };
                 // Export warnings of a failed write stay in `pending_diagnostics`, whatever the
                 // renderer does with `push_diagnostic`.
                 files::save_with_renderer_keeping(
@@ -431,7 +476,7 @@ impl Headless {
         // (#1547, #3806).
         let ext =
             format.map(|f| f.trim_start_matches('.').to_ascii_lowercase()).or_else(|| target.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()));
-        if ext.as_deref().is_some_and(|e| file_cmds::holds(&doc, e)) {
+        if remove.is_none() && ext.as_deref().is_some_and(|e| file_cmds::holds(&doc, e)) {
             // Saving by index must not retarget the next automation command.
             self.on_doc(Some(i), |this| {
                 if let Some(st) = this.session.active_mut() {
@@ -475,7 +520,39 @@ impl Headless {
         if let Some(obj) = params.as_object_mut() {
             obj.insert("document".into(), json!(i));
         }
-        self.command_run("seeing.view", params)
+        let normal = params.get("view").and_then(Value::as_str).is_none_or(|v| v == "normal") && params.get("layer").is_none_or(Value::is_null);
+        let region = params.get("region").cloned();
+        let v = self.command_run("seeing.view", params)?;
+        // One that is too large to send was not seen.
+        if normal && v["base64"].as_str().is_none_or(|b| crate::budgets::check_png(b.len() / 4 * 3).is_ok()) {
+            self.looked(i, region.as_ref());
+        }
+        Ok(v)
+    }
+
+    /// The picture of document `i` was shown: a photographic review may count on it.
+    fn looked(&mut self, i: usize, region: Option<&Value>) {
+        if self.doc_index(None).is_ok_and(|active| active == i) {
+            magicpic_engine::photo::delivered(&mut self.session, region);
+        }
+    }
+
+    /// The bytes of a file through the configured read authority.
+    pub(crate) fn picture_bytes(&self, path: &str) -> Result<Vec<u8>, AutomationError> {
+        match &self.filesystem {
+            Filesystem::Denied => Err(AutomationError::BadRequest("automation filesystem access is not granted: read authority is absent".into())),
+            Filesystem::TrustedLocal => std::fs::read(path).map_err(|e| AutomationError::Io(format!("reading `{path}`: {e}"))),
+            Filesystem::Workspace(workspace) => workspace.read(path),
+        }
+    }
+
+    /// Whether a file is at `path` where a write would put one.
+    pub(crate) fn exists_for_write(&self, path: &str) -> bool {
+        match &self.filesystem {
+            Filesystem::Denied => false,
+            Filesystem::TrustedLocal => Path::new(path).exists(),
+            Filesystem::Workspace(workspace) => workspace.written(path).is_ok(),
+        }
     }
 
     /// Write rendered bytes through the configured write authority.
@@ -505,6 +582,9 @@ impl Headless {
         self.pending_diagnostics.extend(warnings);
         if !matches!(&self.filesystem, Filesystem::TrustedLocal) {
             crate::budgets::check_png(png.len())?;
+        }
+        if crate::budgets::check_png(png.len()).is_ok() {
+            self.looked(i, None);
         }
         Ok(png)
     }
