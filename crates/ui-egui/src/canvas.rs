@@ -1362,6 +1362,14 @@ fn handle_canvas_tool_stroke(
             ctx.request_repaint();
         }
         crate::magnetic_lasso_ui::flush(app);
+    } else if live_stroke_busy(app) {
+        // A stroke drawn through the control channel (`ui.pointer`) has no pointer gesture here, so
+        // only its events feed it. When a step takes longer than its event waited, collect it now:
+        // otherwise the end of the stroke stays off the canvas until the next event.
+        feed_live_stroke(app);
+        if live_stroke_busy(app) {
+            ctx.request_repaint();
+        }
     }
     if buttons.stopped && !input.menu_dismiss_press {
         // The live painting press already created the stroke and this release commits it.
