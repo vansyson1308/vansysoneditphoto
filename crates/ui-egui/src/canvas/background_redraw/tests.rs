@@ -178,6 +178,17 @@ fn settle(g: &mut Gpu) {
     }
 }
 
+/// A frame that starts the redraw of `doc`, with its worker held before its first batch until the
+/// returned guard drops. Without it a test that changes something "while the redraw runs" races
+/// the worker, which can finish a test document before the next frame.
+fn start_held_redraw(g: &mut Gpu, doc: DocId) -> HoldRedraws {
+    let held = hold_redraws();
+    g.harness.step();
+    let generation = g.harness.state().redraws.get(&doc).expect("the frame started a redraw").worker_generation;
+    assert!(wait_for_held_redraw(g.harness.state(), doc, generation, std::time::Duration::from_secs(10)), "the redraw worker never reached the pre-batch hold");
+    held
+}
+
 /// The canvas texture of `doc` against the synchronous CPU refresh of the current document.
 fn assert_matches_synchronous(g: &mut Gpu, doc: DocId) {
     let app = g.harness.state_mut();
@@ -295,10 +306,10 @@ fn a_redraw_finishing_after_memory_usage_drops_keeps_nothing_over_it() {
     let _gpu = magicpic_testkit::gpu_lock();
     let Some(mut g) = gpu_app() else { return };
     let doc = cpu_only_document(g.harness.state_mut(), 4096, 3072);
-    g.harness.step();
-    assert!(g.harness.state().redraws.contains_key(&doc));
+    let held = start_held_redraw(&mut g, doc);
     // Less than the document's own pixels: nothing is left for kept composites.
     g.harness.state_mut().session.edit_prefs(|p| p.performance.memory_usage_mb = 1);
+    drop(held);
     settle(&mut g);
     assert!(g.harness.state().kept.entries.is_empty(), "a composite was kept over the current cap");
 }
@@ -331,9 +342,9 @@ fn a_redraw_across_a_text_gamma_change_is_not_kept() {
     let _gpu = magicpic_testkit::gpu_lock();
     let Some(mut g) = gpu_app() else { return };
     let doc = cpu_only_document(g.harness.state_mut(), 4096, 3072);
-    g.harness.step();
-    assert!(g.harness.state().redraws.contains_key(&doc));
+    let held = start_held_redraw(&mut g, doc);
     g.harness.state_mut().session.color.settings.blend_text_gamma = 1.0;
+    drop(held);
     settle(&mut g);
     assert!(g.harness.state().kept.entries.is_empty(), "a composite of two gammas was kept");
 }
@@ -345,11 +356,12 @@ fn a_redraw_across_a_text_gamma_change_and_back_is_not_kept() {
     let Some(mut g) = gpu_app() else { return };
     let doc = cpu_only_document(g.harness.state_mut(), 4096, 3072);
     let gamma = g.harness.state().session.color.settings.blend_text_gamma;
-    g.harness.step();
+    let held = start_held_redraw(&mut g, doc);
     g.harness.state_mut().session.color.settings.blend_text_gamma = 1.0;
     g.harness.step();
     g.harness.state_mut().session.color.settings.blend_text_gamma = gamma;
     assert!(g.harness.state().redraws.contains_key(&doc), "the redraw finished before the change back");
+    drop(held);
     settle(&mut g);
     assert!(g.harness.state().kept.entries.is_empty(), "a composite of two gammas was kept");
 }
@@ -362,7 +374,7 @@ fn a_hidden_documents_redraw_across_a_text_gamma_change_and_back_is_not_kept() {
     let Some(mut g) = gpu_app() else { return };
     let doc = cpu_only_document(g.harness.state_mut(), 4096, 3072);
     let gamma = g.harness.state().session.color.settings.blend_text_gamma;
-    g.harness.step();
+    let held = start_held_redraw(&mut g, doc);
     g.harness.state_mut().run("file.new", json!({"width": 64, "height": 64})).expect("another document");
     g.harness.step();
     g.harness.state_mut().session.color.settings.blend_text_gamma = 1.0;
@@ -372,6 +384,7 @@ fn a_hidden_documents_redraw_across_a_text_gamma_change_and_back_is_not_kept() {
     assert!(g.harness.state().redraws.contains_key(&doc), "the hidden document's redraw stopped");
     let i = g.harness.state().session.documents().iter().position(|st| st.doc.id == doc).expect("document");
     g.harness.state_mut().session.set_active(i);
+    drop(held);
     settle(&mut g);
     assert!(g.harness.state().kept.entries.iter().all(|k| k.id != doc), "a composite of two gammas was kept");
 }
