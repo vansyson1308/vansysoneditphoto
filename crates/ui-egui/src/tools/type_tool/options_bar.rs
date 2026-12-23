@@ -25,8 +25,15 @@ pub fn options_bar(app: &mut MagicpicApp, ui: &mut egui::Ui) {
             app.ui.status_error = true;
         }
     }
-    // Font family and style menus (one placeholder in their place while the fonts load).
-    if fonts_ready(ui, 170.0 + ui.spacing().item_spacing.x + 110.0) {
+    // Font family and style menus (one placeholder in their place while the fonts load), in a child
+    // ui, which is one widget to the controls after it. Drawn straight into the bar, the two menus
+    // changed the ids of those controls when the font scan finished, and egui dropped a click on
+    // one of them that was between its press and its release. The child has a name of its own:
+    // unnamed ones share theirs, which could give this font field the Character panel's id.
+    ui.push_id("type-font-menus", |ui| {
+        if !fonts_ready(ui, 170.0 + ui.spacing().item_spacing.x + 110.0) {
+            return;
+        }
         if let Some(picked) = font_picker(app, ui, &mut fam, 170.0) {
             app.ui.tool_options.type_font = fam.clone();
             let st = styles(&fam);
@@ -56,7 +63,7 @@ pub fn options_bar(app: &mut MagicpicApp, ui: &mut egui::Ui) {
         if let Some(menu) = ui.ctx().read_response(ui.make_persistent_id(egui::IdSalt::new("type-style"))) {
             menu.on_hover_text(tl!("Set font style"));
         }
-    }
+    });
     let (r, icon) = ui.allocate_exact_size(egui::vec2(18.0, 22.0), egui::Sense::hover());
     crate::icons::paint(ui, r, "type", 13.0, t.icon);
     icon.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, tl!("Font size")));

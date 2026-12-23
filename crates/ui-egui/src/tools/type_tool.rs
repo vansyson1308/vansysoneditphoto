@@ -143,6 +143,8 @@ mod font_commit_tests;
 #[cfg(test)]
 mod font_picker_tests;
 #[cfg(test)]
+mod fonts_loading_click_tests;
+#[cfg(test)]
 mod options_tooltips_tests;
 
 #[cfg(test)]

@@ -4,6 +4,9 @@ Notable changes to MagicPic. Releases are cut as described in [`docs/releasing.m
 
 ## Unreleased
 
+- A click in the Type options bar, or below a variable font's sliders in the Character panel, is no
+  longer lost when the scan of the installed fonts finishes between its press and its release.
+
 ## 0.24.1 - 2026-12-23
 
 - MCP: `doc_save` and `doc_export` no longer replace a file that this session did not write, in
