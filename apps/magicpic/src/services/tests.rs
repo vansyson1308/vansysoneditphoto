@@ -1023,5 +1023,7 @@ fn automation_keeps_files_it_did_not_write() {
     services.automation_write.as_mut().unwrap()("new.png", b"mine").unwrap();
     keep("new.png").unwrap();
     assert_eq!(std::fs::read(dir.join("photo.jpg")).unwrap(), b"the only copy");
-    std::fs::remove_dir_all(&dir).unwrap();
+    // The services hold the folder open, and Windows removes no folder that is open.
+    drop((keep, services));
+    let _ = std::fs::remove_dir_all(&dir);
 }
