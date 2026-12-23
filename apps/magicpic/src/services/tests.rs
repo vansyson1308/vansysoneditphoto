@@ -1005,3 +1005,25 @@ fn save_types_list_the_document_formats_then_the_rest_by_name() {
     let formats = names.iter().position(|name| *name == "Brushes").expect("the app's own resources");
     assert!(names[2..formats].is_sorted_by_key(key), "{:?}", &names[2..formats]);
 }
+
+/// The running app keeps a photograph that is in its write root when a save is told not to
+/// overwrite, whichever way it writes: `app.save` asks `automation_keep` before both.
+#[test]
+fn automation_keeps_files_it_did_not_write() {
+    let dir = std::env::temp_dir().join(format!("magicpic-keep-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("photo.jpg"), b"the only copy").unwrap();
+    let workspace = magicpic_automation::AuthorizedWorkspace::new(Some(&dir), Some(&dir)).unwrap();
+    let mut services = native(Some(workspace));
+    let keep = services.automation_keep.take().unwrap();
+    let refused = keep("photo.jpg").unwrap_err();
+    assert!(refused.contains("left untouched"), "{refused}");
+    assert!(keep(&dir.join("photo.jpg").to_string_lossy()).is_err(), "nor by its absolute path");
+    keep("new.png").unwrap();
+    services.automation_write.as_mut().unwrap()("new.png", b"mine").unwrap();
+    keep("new.png").unwrap();
+    assert_eq!(std::fs::read(dir.join("photo.jpg")).unwrap(), b"the only copy");
+    // The services hold the folder open, and Windows removes no folder that is open.
+    drop((keep, services));
+    let _ = std::fs::remove_dir_all(&dir);
+}

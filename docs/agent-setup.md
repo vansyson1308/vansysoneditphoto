@@ -64,7 +64,7 @@ curl -fsSL https://github.com/vansyson1308/vansysoneditphoto/releases/latest/dow
 Options, only if the person asks: another photo folder (`sh -s -- --photos "/path"`; on Windows
 set `$env:MAGICPIC_PHOTOS='D:\Photos'` before `irm`), another port (`--port 7879` /
 `MAGICPIC_PORT`), a desktop shortcut (`--desktop-shortcut` / `MAGICPIC_DESKTOP_SHORTCUT=1`), a
-fixed version (`--version v0.24.0` / `MAGICPIC_VERSION`).
+fixed version (`--version v0.24.1` / `MAGICPIC_VERSION`).
 
 The installer downloads the archive for this machine and `SHA256SUMS`, refuses an archive whose
 checksum does not match, copies both programs into `~/.magicpic/bin`, and runs
@@ -85,7 +85,7 @@ checksum does not match, copies both programs into `~/.magicpic/bin`, and runs
   "photos": "C:\\Users\\Ann\\Pictures\\MagicPic",
   "port": 7878,
   "tokenFile": "C:\\Users\\Ann\\.magicpic\\control.token",
-  "version": "0.24.0"
+  "version": "0.24.1"
 }
 ```
 
@@ -174,7 +174,7 @@ Expected (shortened):
 ```json
 {
   "ok": true,
-  "cli": {"version": "0.24.0", "path": "…"},
+  "cli": {"version": "0.24.1", "path": "…"},
   "app": {"exists": true, "launcherExists": true, "path": "…"},
   "control": {"port": 7878, "listening": true, "tokenFileExists": true, "authenticated": true, "documents": 0},
   "roots": [{"path": "…/Pictures/MagicPic", "exists": true, "writable": true, "read": true, "write": true}],

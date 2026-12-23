@@ -130,7 +130,10 @@ Bridge mode behaves the same: the desktop app writes through the same `Authorize
 `doc_save` and `doc_export` replace an existing file only when its extension is an
 image or document format MagicPic writes (PNG, JPEG, TIFF, PSD, PSB, .pcraft, OpenRaster,
 PDF, …) or its bytes are an image; anything else (`src/main.rs`, `.env`) is refused and left
-untouched. The multi-file exports (layers, data sets) never replace a file. An agent reads
+untouched. Even then a file that this session did not write is refused, since the folder may hold
+the only copy of a photograph: `overwrite: true` replaces it, and is for when the person asked for
+that very file to be replaced. A file the session wrote, and a document's own PSD, PSB, `.pcraft`
+or OpenRaster file in its own format, are saved over without it. The multi-file exports (layers, data sets) never replace a file. An agent reads
 text from documents (layer names, metadata) that may try to steer it, so prefer a dedicated
 output folder as the write root over a whole project.
 
@@ -241,8 +244,8 @@ and all four annotation hints. Reads (`command_list`, `doc_inspect`, `session_li
 previews, `ui_inspect`, `ui_screenshot`, `jobs_list`) are read-only and idempotent. `doc_new`,
 `doc_open`, `doc_place`, `doc_select` and the scoped exports (`doc_export_layers`,
 `doc_export_data_sets`, which refuse to overwrite) are not destructive; `doc_select` is also
-idempotent. Generic command/control tools conservatively advertise writes; file saves may
-replace existing image and document files. Hints do not grant permission.
+idempotent. Generic command/control tools conservatively advertise writes; file saves replace an
+existing image or document only as described under `overwrite` above. Hints do not grant permission.
 
 After a failed batch, `completed` and per-step `results` report successful steps, not a
 rolled-back transaction. Inspect the document and its history with `doc_inspect`; commands

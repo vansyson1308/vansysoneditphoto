@@ -2617,6 +2617,57 @@ fn automation_library_open_requires_explicit_save_as_before_implicit_save() {
     assert_eq!(saved["result"]["path"], "work/same.psd", "{saved}");
 }
 
+/// `app.save` with `"overwrite": false`, as the MCP bridge sends it, leaves a file alone that
+/// automation did not write: a photograph is not replaced by an export under its own name.
+#[test]
+fn automation_save_told_not_to_overwrite_keeps_a_photograph() {
+    use magicpic_doc::{ColorMode, Document, SampleType, Size};
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    let written: Rc<RefCell<Vec<String>>> = Rc::default();
+    let (writes, kept) = (written.clone(), written.clone());
+    let services = crate::Services {
+        import: Some(Box::new(|name: &str, _: &[u8], _: &magicpic_io::ImportOptions| {
+            Ok((Document::new(name, Size::new(4, 4), ColorMode::Rgb, SampleType::U8), Vec::new()))
+        })),
+        export: Some(Box::new(|_: &Document, _: &str, _: &crate::ExportSettings| Ok((b"saved".to_vec(), Vec::new())))),
+        automation_read: Some(Box::new(|path: &str| {
+            Ok(crate::AutomationReadResult { name: path.into(), bytes: b"source".to_vec(), save_path: Some(path.to_owned()) })
+        })),
+        automation_write: Some(Box::new(move |path: &str, _: &[u8]| {
+            writes.borrow_mut().push(path.to_owned());
+            Ok(())
+        })),
+        automation_keep: Some(Box::new(move |path: &str| {
+            let there = ["photo.jpg", "work.psd"].contains(&path) && !kept.borrow().iter().any(|p| p == path);
+            if there { Err(format!("`{path}` was left untouched")) } else { Ok(()) }
+        })),
+        ..Default::default()
+    };
+    let mut app = MagicpicApp::new(magicpic_engine::Session::new(), services);
+    let ctx = egui::Context::default();
+    call(&mut app, &ctx, "app.open", json!({"path": "photo.jpg"}));
+    let r = call(&mut app, &ctx, "app.save", json!({"path": "photo.jpg", "overwrite": false}));
+    assert!(r["error"].as_str().unwrap().contains("left untouched"), "{r}");
+    let r = call(&mut app, &ctx, "app.save", json!({"path": "photo.jpg", "overwrite": "no"}));
+    assert!(r["error"].as_str().unwrap().contains("`overwrite` must be true or false"), "{r}");
+    assert!(written.borrow().is_empty());
+    for params in [
+        json!({"path": "photo-edited.jpg", "overwrite": false}),
+        json!({"path": "photo-edited.jpg", "overwrite": false}),
+        json!({"path": "photo.jpg", "overwrite": true}),
+    ] {
+        let r = call(&mut app, &ctx, "app.save", params);
+        assert_eq!(r["ok"], true, "{r}");
+    }
+    // A document's own layered file is saved back to, as without a path.
+    call(&mut app, &ctx, "app.open", json!({"path": "work.psd"}));
+    let r = call(&mut app, &ctx, "app.save", json!({"path": "work.psd", "overwrite": false}));
+    assert_eq!(r["ok"], true, "{r}");
+    assert_eq!(*written.borrow(), ["photo-edited.jpg", "photo-edited.jpg", "photo.jpg", "work.psd"]);
+}
+
 fn shift_right(app: &mut MagicpicApp, ctx: &egui::Context, tool: &str) {
     call(
         app,

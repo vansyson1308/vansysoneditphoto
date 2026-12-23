@@ -546,6 +546,22 @@ impl Headless {
         }
     }
 
+    /// Whether a save of the document at `index` to `path` may go ahead without being told to
+    /// replace a file: to a new name, to a file this session wrote, or to the document's own
+    /// layered file in its own format, as a save without a path does. Any other file is refused
+    /// ([`crate::AuthorizedWorkspace::keep_existing`]).
+    pub(crate) fn keep_existing(&self, index: Option<usize>, path: &Path, format: Option<&str>) -> Result<(), AutomationError> {
+        let Filesystem::Workspace(workspace) = &self.filesystem else { return Ok(()) };
+        let state = &self.session.documents()[self.doc_index(index)?];
+        let path = path.to_str().ok_or_else(|| AutomationError::BadRequest("automation paths must be valid UTF-8".into()))?;
+        let own = file_cmds::extension(path);
+        let same_format = format.is_none_or(|f| Some(f.trim_start_matches('.').to_ascii_lowercase()) == own);
+        if state.path.as_deref() == Some(path) && same_format && file_cmds::holds_at(&state.doc, path) {
+            return Ok(());
+        }
+        workspace.keep_existing(path)
+    }
+
     /// Whether a file is at `path` where a write would put one.
     pub(crate) fn exists_for_write(&self, path: &str) -> bool {
         match &self.filesystem {

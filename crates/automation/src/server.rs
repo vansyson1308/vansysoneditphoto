@@ -215,6 +215,11 @@ pub struct SaveParams {
     /// A document opened from a different read capability needs an explicit path first.
     #[serde(default)]
     pub path: Option<String>,
+    /// Replace a file that is there already and that this session did not write. Off by default,
+    /// which refuses: it may be the only copy of a photograph. Pass true only when the person
+    /// asked for that very file to be replaced.
+    #[serde(default)]
+    pub overwrite: bool,
     /// Format override as an extension (pcraft, psd, png, jpg, tif, webp, exr, …).
     #[serde(default)]
     pub format: Option<String>,
@@ -1122,7 +1127,7 @@ impl MagicpicMcp {
     }
 
     #[tool(description = "Save the document. `.pcraft` is the lossless native format (incremental); other extensions \
-        (psd, png, jpg, tif, webp, exr, …) export. Without `path` only a PSD, PSB or .pcraft document is written back to its own file. `pcraftFullComposite` requests `composite/full.png`, which may be omitted; check the manifest's `full_composite` member. `document` (index or {id}) picks the document. `quality` and the other options apply to this save only, in both modes; preferences are not changed. Returns warnings about anything the format cannot hold.")]
+        (psd, png, jpg, tif, webp, exr, …) export. Without `path` only a PSD, PSB or .pcraft document is written back to its own file. `pcraftFullComposite` requests `composite/full.png`, which may be omitted; check the manifest's `full_composite` member. `document` (index or {id}) picks the document. `quality` and the other options apply to this save only, in both modes; preferences are not changed. A file that is there already and was not written in this session is refused (`overwrite: true` replaces it, only if the person asked for that). Returns warnings about anything the format cannot hold.")]
     async fn doc_save(&self, Parameters(p): Parameters<SaveParams>) -> Result<CallToolResult, McpError> {
         self.save_impl(p).await
     }
@@ -1441,7 +1446,17 @@ impl MagicpicMcp {
     #[tool(description = "Bridge mode: call any control-protocol method (docs/control-protocol.md) with raw params.")]
     async fn control_call(&self, Parameters(p): Parameters<ControlParams>) -> Result<CallToolResult, McpError> {
         match self.bridge_client() {
-            Some(b) => to_result(b.call(&p.method, p.params.unwrap_or_else(|| json!({}))).await),
+            Some(b) => {
+                let mut params = p.params.unwrap_or_else(|| json!({}));
+                // The same answer as doc_save: a file is replaced only when the call says so.
+                if p.method == "app.save"
+                    && params.get("path").is_some()
+                    && let Some(o) = params.as_object_mut()
+                {
+                    o.entry("overwrite").or_insert(json!(false));
+                }
+                to_result(b.call(&p.method, params).await)
+            }
             None => bridge_only("control_call"),
         }
     }
@@ -1846,6 +1861,7 @@ impl MagicpicMcp {
             }
             if let Some(path) = p.path {
                 params["path"] = json!(path);
+                params["overwrite"] = json!(p.overwrite);
             }
             if let Some(bits) = tga_bits {
                 params["tgaBits"] = json!(bits.bits());
@@ -1903,6 +1919,9 @@ impl MagicpicMcp {
                     opts.encode.webp_lossless = false;
                 }
                 let path = p.path.map(PathBuf::from);
+                if let Some(path) = path.as_deref().filter(|_| !p.overwrite) {
+                    h.keep_existing(index, path, p.format.as_deref())?;
+                }
                 let res = h.save_without(index, path.as_deref(), p.format.as_deref(), &opts, remove);
                 for d in h.drain_diagnostics() {
                     // Ignore a failed stderr write: the completed save must still be returned.

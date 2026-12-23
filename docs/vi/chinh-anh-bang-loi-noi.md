@@ -19,7 +19,8 @@ Vậy là đủ. Agent sẽ tự hỏi lại nếu câu trả lời của bạn 
 - file `.pcraft` còn nguyên từng lớp để sửa tiếp hôm khác;
 - vài câu giải thích: đã đổi gì, đã giữ gì, bạn có thể xin thêm gì.
 
-**Ảnh gốc của bạn không bao giờ bị ghi đè.**
+**Ảnh gốc của bạn không bị ghi đè.** MagicPic từ chối lưu trùng tên một ảnh đã có sẵn trong thư
+mục; nó chỉ thay ảnh đó khi chính bạn yêu cầu.
 
 ## 2. Ba cách làm việc
 

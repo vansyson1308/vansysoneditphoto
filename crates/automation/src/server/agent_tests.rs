@@ -244,7 +244,7 @@ async fn bridge_mode_targets_documents_and_takes_export_options() {
     // Export options for one save, and the document it saves.
     c.ok("doc_export", json!({"path": "out/b.jpg", "quality": 95, "document": 0})).await;
     let saved = log.lock().unwrap().iter().find(|v| v["method"] == "app.save").cloned().unwrap();
-    assert_eq!(saved["params"], json!({"path": "out/b.jpg", "exportQuality": 95}));
+    assert_eq!(saved["params"], json!({"path": "out/b.jpg", "overwrite": false, "exportQuality": 95}));
     assert!(methods(&log).contains(&"ui.menu.invoke window.document.0".to_string()));
     for args in [json!({"path": "out/b.jpg", "format": "png"}), json!({"path": "out/b.jpg", "dpxBits": 10})] {
         let (error, blocks) = c.call("doc_export", args.clone()).await;
