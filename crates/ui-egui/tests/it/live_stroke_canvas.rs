@@ -135,6 +135,8 @@ fn frames(h: &mut Harness, c: Case) -> (Pixels, Pixels, Pixels, bool) {
     h.state_mut().session.tools.brush.smoothing.amount = c.smoothing;
     let canvas = |h: &mut Harness| {
         h.run_steps(3);
+        // On a busy machine the stroke's thread can need more frames: the app asks for them.
+        h.run_ok();
         let r = h.state().last_canvas_rect.shrink(4.0);
         let img = h.render().expect("render");
         let mut px = Vec::new();

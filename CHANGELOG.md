@@ -6,6 +6,8 @@ Notable changes to MagicPic. Releases are cut as described in [`docs/releasing.m
 
 - A click in the Type options bar, or below a variable font's sliders in the Character panel, is no
   longer lost when the scan of the installed fonts finishes between its press and its release.
+- A brush stroke drawn through the control channel (`ui.pointer`) shows up to its last point while
+  the button is held, even when the brush is slow. The committed stroke was always complete.
 
 ## 0.24.1 - 2026-12-23
 

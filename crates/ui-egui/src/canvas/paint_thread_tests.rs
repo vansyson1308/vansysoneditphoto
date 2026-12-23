@@ -82,6 +82,37 @@ fn pen_up_while_the_thread_is_busy_commits_the_whole_stroke() {
     }
 }
 
+/// A stroke drawn through the control channel is fed by its events only. A step that finishes after
+/// its event stopped waiting still reaches the canvas, on the next frame, without another event.
+#[test]
+fn a_slow_step_of_a_controlled_stroke_shows_without_another_event() {
+    for tool in [Tool::Brush, Tool::MixerBrush] {
+        let what = format!("{tool:?}");
+        let mut app = app_for(tool);
+        tool_event(&mut app, ToolEvent::Down { x: 20.0, y: 30.0, pressure: 1.0 }, M);
+        let release = app.live_stroke.as_ref().unwrap().paint.hold();
+        move_without_feeding(&mut app);
+        feed_live_stroke_waiting(&mut app, Duration::ZERO);
+        let end = |app: &MagicpicApp| {
+            let doc = app.live_stroke.as_ref().unwrap().paint.shown().doc.clone();
+            doc.layer(app.session.active().unwrap().active_layer.unwrap()).unwrap().surface().unwrap().rgba(128, 30)[3]
+        };
+        assert_eq!(end(&app), 0.0, "{what}: the slow step isn't shown yet");
+        release();
+        app.live_stroke.as_ref().unwrap().paint.peek(|_| ());
+
+        let ctx = egui::Context::default();
+        let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(400.0, 300.0));
+        let mut out = ctx.run_ui(egui::RawInput { screen_rect: Some(rect), ..Default::default() }, |ui| {
+            let view = app.ui.views.first().cloned().unwrap_or_default();
+            super::canvas_view(&mut app, ui, 0, rect, view, true);
+        });
+        out.textures_delta.clear();
+        assert!(end(&app) > 0.0, "{what}: the frame shows the end of the stroke");
+        assert!(!live_stroke_busy(&app), "{what}: nothing is left to collect");
+    }
+}
+
 /// Cancelling while the thread is mid-step (Esc with the Mixer Brush) doesn't wait for the step,
 /// leaves the document and history alone, and the thread ends once the step is done.
 #[test]
