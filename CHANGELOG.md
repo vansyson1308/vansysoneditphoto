@@ -4,6 +4,9 @@ Notable changes to MagicPic. Releases are cut as described in [`docs/releasing.m
 
 ## Unreleased
 
+- A click in the Type options bar, or below a variable font's sliders in the Character panel, is no
+  longer lost when the scan of the installed fonts finishes between its press and its release.
+
 ## 0.24.0 - 2026-12-22
 
 Faster installs and easier driving by AI agents, from an agent's report of setting MagicPic up

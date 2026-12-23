@@ -188,35 +188,50 @@ fn axis_label(tag: &str) -> String {
 /// One slider row per variable-font axis of the style's font, below the font style (#2985).
 pub(super) fn axis_sliders(app: &mut MagicpicApp, ui: &mut egui::Ui, c: &magicpic_doc::text::CharStyle) {
     // Drawn every frame: no sliders until the background font scan is done (#3021).
-    let Some(engine) = magicpic_text::try_shared() else { return };
-    let axes = {
+    let axes = scanned_engine(ui.ctx()).map(|engine| {
         let faces = engine.lock().unwrap_or_else(PoisonError::into_inner).fonts.faces(&c.font_family);
         slider_axes(&faces, c.italic)
-    };
-    let t = crate::theme::Tokens::get(ui.ctx());
-    for axis in &axes {
-        let (min, max) = (axis.1, axis.3);
-        let mut v = axis_value(c, axis);
-        let mut changed = false;
-        ui.push_id(("type-axis", &axis.0), |ui| {
-            ui.horizontal(|ui| {
-                let axis_name = axis_label(&axis.0);
-                ui.label(egui::RichText::new(&axis_name).color(t.text_dim));
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    changed |= crate::widgets::value_field(ui, &mut v, min..=max, "", 74.0).accessible_name(axis_name).changed();
-                });
-            });
-            changed |= crate::widgets::slider(ui, &mut v, min..=max, None).changed();
-        });
-        ui.add_space(crate::theme::ROW_GAP);
-        if changed {
-            // Whole units on wide axes (weight 100–900), hundredths on narrow ones (ital 0–1).
-            let v = if max - min >= 10.0 { v.round() } else { (v * 100.0).round() / 100.0 };
-            let mut m = serde_json::Map::new();
-            m.insert(axis.0.clone(), json!(v));
-            apply(app, ui.ctx(), json!({ "variations": m }));
-        }
+    });
+    axis_rows(app, ui, c, &axes.unwrap_or_default());
+}
+
+/// [`axis_sliders`]' rows for `axes`. However many there are, they take one widget id of `ui`'s:
+/// the axes arrive when the font scan finishes, and egui drops a click on a widget below whose id
+/// changes between the press and the release.
+pub(super) fn axis_rows(app: &mut MagicpicApp, ui: &mut egui::Ui, c: &magicpic_doc::text::CharStyle, axes: &[Axis]) {
+    if axes.is_empty() {
+        ui.skip_ahead_auto_ids(1);
+        return;
     }
+    let t = crate::theme::Tokens::get(ui.ctx());
+    ui.push_id("type-axes", |ui| {
+        for (i, axis) in axes.iter().enumerate() {
+            if i > 0 {
+                ui.add_space(crate::theme::ROW_GAP);
+            }
+            let (min, max) = (axis.1, axis.3);
+            let mut v = axis_value(c, axis);
+            let mut changed = false;
+            ui.push_id(("type-axis", &axis.0), |ui| {
+                ui.horizontal(|ui| {
+                    let axis_name = axis_label(&axis.0);
+                    ui.label(egui::RichText::new(&axis_name).color(t.text_dim));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        changed |= crate::widgets::value_field(ui, &mut v, min..=max, "", 74.0).accessible_name(axis_name).changed();
+                    });
+                });
+                changed |= crate::widgets::slider(ui, &mut v, min..=max, None).changed();
+            });
+            if changed {
+                // Whole units on wide axes (weight 100–900), hundredths on narrow ones (ital 0–1).
+                let v = if max - min >= 10.0 { v.round() } else { (v * 100.0).round() / 100.0 };
+                let mut m = serde_json::Map::new();
+                m.insert(axis.0.clone(), json!(v));
+                apply(app, ui.ctx(), json!({ "variations": m }));
+            }
+        }
+    });
+    ui.add_space(crate::theme::ROW_GAP);
 }
 
 /// PSD text can identify a face only by its PostScript name. Show its real subfamily too.
@@ -246,12 +261,40 @@ pub fn warm_fonts() {
     magicpic_text::warm_shared();
 }
 
+/// The shared text engine once the font scan is done, for the controls that change when it is.
+fn scanned_engine(ctx: &egui::Context) -> Option<&'static std::sync::Mutex<magicpic_text::TextEngine>> {
+    #[cfg(test)]
+    if fonts_are_pretend_loading(ctx) {
+        return None;
+    }
+    #[cfg(not(test))]
+    let _ = ctx;
+    magicpic_text::try_shared()
+}
+
+#[cfg(test)]
+fn pretend_loading_id() -> egui::Id {
+    egui::Id::unique("magicpic-pretend-fonts-loading")
+}
+
+/// Draws `ctx`'s type controls as while the font scan runs, so a test chooses when it finishes.
+#[cfg(test)]
+pub(super) fn pretend_fonts_loading(ctx: &egui::Context, loading: bool) {
+    ctx.data_mut(|d| d.insert_temp(pretend_loading_id(), loading));
+}
+
+#[cfg(test)]
+pub(super) fn fonts_are_pretend_loading(ctx: &egui::Context) -> bool {
+    ctx.data(|d| d.get_temp(pretend_loading_id())).unwrap_or(false)
+}
+
 /// Whether the font database is ready. The installed fonts are scanned on a background thread
 /// from launch (`magicpic_text::warm_shared`); until that finishes, font menus draw this
 /// disabled "Loading fonts…" box `width` wide instead of blocking the UI, and a repaint picks the
-/// menus up once the scan is done.
+/// menus up once the scan is done. The box is fewer widgets than the menus: draw both in one
+/// named child `Ui`, so the controls after them keep their ids and a click on one is not lost.
 pub(crate) fn fonts_ready(ui: &mut egui::Ui, width: f32) -> bool {
-    if magicpic_text::try_shared().is_some() {
+    if scanned_engine(ui.ctx()).is_some() {
         return true;
     }
     let label = tl!("Loading fonts…").to_string();
