@@ -1,8 +1,9 @@
 //! Capability-based filesystem policy for untrusted automation paths.
 
+use std::collections::HashSet;
 use std::io::{Read, Write};
 use std::path::{Component, Components, Path, PathBuf, Prefix};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use cap_std::ambient_authority;
 use cap_std::fs::{Dir, OpenOptions};
@@ -60,6 +61,9 @@ pub struct Listed {
 pub struct AuthorizedWorkspace {
     read: Vec<RootCapability>,
     write: Option<RootCapability>,
+    /// What this workspace has written, relative to the write root; clones share it. An existing
+    /// file that is not here is someone else's ([`Self::keep_existing`]).
+    written: Arc<Mutex<HashSet<PathBuf>>>,
 }
 
 impl AuthorizedWorkspace {
@@ -78,7 +82,7 @@ impl AuthorizedWorkspace {
             read.push(root);
         }
         let write = write_root.map(|path| open_root(path, "write", &read)).transpose()?;
-        Ok(Self { read, write })
+        Ok(Self { read, write, written: Arc::default() })
     }
 
     /// Read the first matching regular file, trying roots in their configured order.
@@ -215,6 +219,21 @@ impl AuthorizedWorkspace {
         Ok((root.path.join(&relative), meta.len()))
     }
 
+    /// Refuses `path` when a file is there that this workspace did not write. The folder a person
+    /// keeps photographs in is usually both roots, so an export under a photograph's own name
+    /// would destroy the only copy: an agent has to say that it means to.
+    pub fn keep_existing(&self, path: &str) -> Result<(), AutomationError> {
+        let relative = request_path(path, self.write.as_ref())?;
+        let root = self.write.as_ref().ok_or_else(|| AutomationError::BadRequest(format!("{DENIED}: write authority is absent")))?;
+        let ours = self.written.lock().unwrap_or_else(PoisonError::into_inner).contains(&relative);
+        if ours || root.dir.symlink_metadata(&relative).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound) {
+            return Ok(());
+        }
+        Err(AutomationError::BadRequest(format!(
+            "`{path}` is there already and was not written in this session, so it was left untouched: it may be the only copy of a photograph. Save to a new name, or pass `overwrite: true` only if the person asked for this very file to be replaced"
+        )))
+    }
+
     /// Load one `.pcraft` document in directory form — the native on-disk layout — below the
     /// first matching read root. Directory opens never establish an implicit save target.
     /// `read` serves regular files only (the zip form), so a regular file at the
@@ -340,6 +359,7 @@ impl AuthorizedWorkspace {
             return Err(file_error("write", path, e));
         }
         cleanup.armed = false;
+        self.written.lock().unwrap_or_else(PoisonError::into_inner).insert(relative);
         // Flush the directory entry (Unix); best effort, the new bytes are already in place.
         #[cfg(unix)]
         {

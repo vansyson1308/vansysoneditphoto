@@ -801,6 +801,16 @@ impl MagicpicApp {
         self.save_automation_with(path, FormatChoices::default())
     }
 
+    /// Whether `app.save` with `"overwrite": false` may write to `path`: a new name, a file
+    /// automation wrote in this run, or the active document's own layered file.
+    pub(crate) fn keep_existing(&self, path: &str) -> Result<(), String> {
+        let own = self.session.active().is_some_and(|s| s.path.as_deref() == Some(path) && magicpic_engine::file_cmds::holds_at(&s.doc, path));
+        if own {
+            return Ok(());
+        }
+        self.services.automation_keep.as_ref().ok_or("automation write authority is not configured")?(path)
+    }
+
     /// [`Self::save_automation`] writing with the format `choices` given (a Targa's `None`: 32
     /// with an alpha channel or transparency, else 24; a DDS texture's: uncompressed without
     /// mipmaps; a JPEG's: the file's own quality, Baseline). Automation saves never prompt.
