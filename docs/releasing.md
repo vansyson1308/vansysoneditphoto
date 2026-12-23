@@ -385,8 +385,8 @@ templated into the script), and the build happens in `/var/tmp` so only `dist/` 
 out of the VM. The binaries aren't signed: FreeBSD has no code-signing scheme for loose
 binaries, so check the tarball against `SHA256SUMS.txt`.
 
-The FreeBSD CI workflow runs the same script after its build and test (on pushes to `main`, and
-on PRs that touch `packaging/freebsd/`, `freebsd.yml` or `release.yml`), so the release job
+The FreeBSD CI workflow runs the same script after its build and test (weekly on `main`, on
+pushes to `release`, and on PRs that touch `packaging/freebsd/` or `freebsd.yml`), so the release job
 isn't the first place it runs. Locally, on any OS, `packaging/freebsd/package.sh --dry-run` stages the tree from stub binaries
 and lists the tarball, which checks the layout without a FreeBSD machine.
 
