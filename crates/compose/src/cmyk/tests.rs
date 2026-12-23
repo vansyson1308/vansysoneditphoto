@@ -261,13 +261,57 @@ fn ref_clip(clipped: &[Layer], mut content: Cmyka, x: i32, y: i32) -> Cmyka {
     content
 }
 
-/// Rounding to an 8-bit document's levels: stored channel brightness, and coverage.
-fn ref_round(p: Cmyka) -> Cmyka {
-    let r = |v: f32| (v * 255.0 + 0.5).floor() / 255.0;
-    [1.0 - r(1.0 - p[0]), 1.0 - r(1.0 - p[1]), 1.0 - r(1.0 - p[2]), 1.0 - r(1.0 - p[3]), r(p[4])]
+/// Closer than this to half a level, a value is on a rounding tie: two exact computations of it
+/// may differ by the 1e-5 the tests allow, and so round to neighbouring levels.
+const TIE: f32 = 1e-5 * 255.0;
+
+/// Which way the reference rounds the ties it meets, one bit each in order (set: up), and how many
+/// it met. The inks of a rounding step share a bit, as no ink depends on another.
+#[derive(Default)]
+struct Ties {
+    up: u32,
+    met: u32,
 }
 
-fn ref_stack(layers: &[Layer], x: i32, y: i32, mut b: Cmyka) -> Cmyka {
+impl Ties {
+    /// Rounding to an 8-bit document's levels: stored channel brightness, and coverage.
+    fn round(&mut self, p: Cmyka) -> Cmyka {
+        let inks = self.levels([1.0 - p[0], 1.0 - p[1], 1.0 - p[2], 1.0 - p[3]]);
+        let [a] = self.levels([p[4]]);
+        [1.0 - inks[0], 1.0 - inks[1], 1.0 - inks[2], 1.0 - inks[3], a]
+    }
+
+    fn levels<const N: usize>(&mut self, v: [f32; N]) -> [f32; N] {
+        let tied = |v: f32| ((v * 255.0).fract() - 0.5).abs() <= TIE;
+        let up = self.up.checked_shr(self.met).unwrap_or(0) & 1 == 1;
+        self.met += u32::from(v.iter().any(|v| tied(*v)));
+        v.map(|v| if tied(v) { (v * 255.0).floor() + f32::from(u8::from(up)) } else { (v * 255.0 + 0.5).floor() } / 255.0)
+    }
+}
+
+/// The reference's pixel for every way of rounding the ties met on the way to it: one result
+/// when there is no tie.
+fn ref_results(layers: &[Layer], x: i32, y: i32) -> Vec<Cmyka> {
+    let (mut results, mut up, mut met) = (Vec::new(), 0, 0);
+    // At most 2^12 ways: past that the rest are not tried, and the test is stricter than need be.
+    while up < 1u32 << met.min(12) {
+        let mut ties = Ties { up, ..Default::default() };
+        results.push(ref_stack(layers, x, y, [0.0; 5], &mut ties));
+        met = ties.met.max(met);
+        up += 1;
+    }
+    results
+}
+
+/// Whether `got` is one of the reference's `results`, up to float rounding. Ink only means
+/// something where there is coverage.
+fn is_one_of(got: Cmyka, results: &[Cmyka]) -> bool {
+    let close = |a: f32, b: f32| (a - b).abs() <= 1e-5;
+    let covered = || results.iter().filter(|r| close(got[4], r[4]));
+    covered().next().is_some() && (0..4).all(|c| covered().any(|r| r[4] <= 1e-4 || close(got[c], r[c])))
+}
+
+fn ref_stack(layers: &[Layer], x: i32, y: i32, mut b: Cmyka, ties: &mut Ties) -> Cmyka {
     let mut i = 0;
     while i < layers.len() {
         let base = &layers[i];
@@ -276,9 +320,9 @@ fn ref_stack(layers: &[Layer], x: i32, y: i32, mut b: Cmyka) -> Cmyka {
             j += 1;
         }
         if base.visible {
-            b = ref_layer(base, &layers[i + 1..j], x, y, b);
+            b = ref_layer(base, &layers[i + 1..j], x, y, b, ties);
             if matches!(base.content, LayerContent::Adjustment(_)) {
-                b = ref_round(b);
+                b = ties.round(b);
             }
         }
         i = j;
@@ -286,11 +330,11 @@ fn ref_stack(layers: &[Layer], x: i32, y: i32, mut b: Cmyka) -> Cmyka {
     b
 }
 
-fn ref_layer(l: &Layer, clipped: &[Layer], x: i32, y: i32, b: Cmyka) -> Cmyka {
+fn ref_layer(l: &Layer, clipped: &[Layer], x: i32, y: i32, b: Cmyka, ties: &mut Ties) -> Cmyka {
     let op = l.opacity * l.fill_opacity;
     let mut content = match &l.content {
         LayerContent::Group(g) if l.blend == BlendMode::PassThrough && l.fill_opacity >= 1.0 => {
-            let r = ref_stack(&g.children, x, y, b);
+            let r = ref_stack(&g.children, x, y, b, ties);
             if op >= 1.0 && l.mask.is_none() {
                 return r;
             }
@@ -309,7 +353,7 @@ fn ref_layer(l: &Layer, clipped: &[Layer], x: i32, y: i32, b: Cmyka) -> Cmyka {
         }
         LayerContent::Adjustment(adj) => return ref_adjusted(l, adj, clipped, true, b, x, y),
         LayerContent::Group(g) => {
-            let mut c = ref_stack(&g.children, x, y, [0.0; 5]);
+            let mut c = ref_stack(&g.children, x, y, [0.0; 5], ties);
             c[4] *= ref_mask(l, x, y);
             c
         }
@@ -330,14 +374,9 @@ fn assert_matches_reference(d: &Document) {
     for y in rect.y0..rect.y1 {
         for x in rect.x0..rect.x1 {
             let i = ((y - rect.y0) * rect.width() as i32 + (x - rect.x0)) as usize;
-            let (g, want) = (got.px[i], ref_stack(&d.layers, x, y, [0.0; 5]));
+            let (g, want) = (got.px[i], ref_results(&d.layers, x, y));
             assert!(g.iter().all(|v| v.is_finite()), "({x},{y}) {g:?}");
-            // Ink only means something where there is coverage.
-            let close = |a: f32, b: f32| (a - b).abs() <= 1e-5;
-            assert!(close(g[4], want[4]), "alpha ({x},{y}): {g:?} vs reference {want:?}");
-            if want[4] > 1e-4 {
-                assert!((0..4).all(|c| close(g[c], want[c])), "ink ({x},{y}): {g:?} vs reference {want:?}");
-            }
+            assert!(is_one_of(g, &want), "({x},{y}): {g:?} vs reference {want:?}");
             // Coverage doesn't depend on the colour model: the RGB compositor agrees.
             assert!((g[4] - rgb.px[i][3]).abs() <= 1e-5, "alpha vs RGB ({x},{y}): {g:?} vs {:?}", rgb.px[i]);
         }
@@ -1373,6 +1412,22 @@ fn split_render(d: &Document) -> CmykBuffer {
     out
 }
 
+/// The split route and the exact path give the same inks, up to float rounding. After an
+/// adjustment layer both round to whole levels, so on a tie that rounding can put them a level
+/// apart: there each must still be a correct result of the reference.
+fn assert_split_agrees(d: &Document) {
+    let via = split_render(d);
+    let exact = render_cmyk(d, via.rect).unwrap_or_else(|| panic!("supported"));
+    for (i, (g, w)) in via.px.iter().zip(&exact.px).enumerate() {
+        if is_one_of(*g, &[*w]) {
+            continue;
+        }
+        let (x, y) = (via.rect.x0 + (i as u32 % via.rect.width()) as i32, via.rect.y0 + (i as u32 / via.rect.width()) as i32);
+        let correct = ref_results(&d.layers, x, y);
+        assert!(correct.len() > 1 && is_one_of(*g, &correct) && is_one_of(*w, &correct), "({x},{y}): {g:?} vs {w:?}, reference {correct:?}");
+    }
+}
+
 #[derive(Debug, Clone)]
 enum FxSpec {
     Shadow { inner: bool, color: [f32; 4], blend: BlendMode, opacity: f32, distance: f32, size: f32, spread: f32, knocks_out: bool },
@@ -1523,6 +1578,46 @@ fn with_effects(s: &Spec, fx: &[(usize, FxSpec)], knockout: Option<usize>) -> Do
     d
 }
 
+/// A proptest case from a pull request's CI: a faint pixel layer in two nested groups, a shape
+/// over it, then Invert through a mask. The yellow brightness before rounding is 126.5/255, and
+/// the two routes, 6e-8 apart there, rounded it to 127 and 126.
+#[test]
+fn the_split_route_may_round_a_tie_the_other_way() {
+    let pixels = |kind, ink, opacity, fill, mask| LayerSpec::Pixels {
+        kind,
+        blend: BlendMode::Normal,
+        fills: vec![(Rect::new(0, 0, 1, 2), ink)],
+        opacity,
+        fill,
+        clipped: false,
+        visible: true,
+        mask,
+    };
+    let group = |children, pass_through, opacity, fill| LayerSpec::Group { children, pass_through, blend: BlendMode::Normal, opacity, fill, mask: None };
+    let faint = pixels(Kind::Raster, [0.0, 0.0, 1.0, 0.0, 1.0], 0.082981326, 0.9283373, None);
+    let shape = pixels(Kind::Shape, [0.0, 0.0, 0.5150425, 0.0, 0.8344576], 0.41816458, 1.0, None);
+    let masked = MaskSpec { rects: vec![(Rect::new(0, 0, 1, 1), 0.60273796)], default: 0.0, density: 1.0, enabled: true };
+    let invert = pixels(Kind::Adjust(AdjSpec::Invert), [0.0; 5], 1.0, 1.0, Some(masked));
+    let layers = [group(vec![group(vec![faint], false, 0.6217246, 0.23564401)], false, 1.0, 0.5083345), group(vec![shape, invert], true, 1.0, 1.0)];
+    let mut d = doc(2, 5);
+    d.layers = layers.iter().map(build).collect();
+    assert!(supports(&d) && split::supports(&d));
+    assert_eq!(ref_results(&d.layers, 0, 0).len(), 2, "one tie");
+    assert_split_agrees(&d);
+}
+
+/// The allowance is for ties only: a level off anywhere else is still a failure, and so is
+/// anything but the two neighbouring levels on a tie.
+#[test]
+fn only_a_tie_has_two_correct_results() {
+    let ink = |level: f32| [1.0 - level / 255.0, 0.0, 0.0, 0.0, 1.0];
+    let round = |level: f32| -> Vec<Cmyka> { (0..2).map(|up| Ties { up, met: 0 }.round(ink(level))).collect() };
+    let near = |level: f32, to: f32| is_one_of(ink(to), &round(level));
+    assert!(near(126.5, 126.0) && near(126.5, 127.0) && !near(126.5, 125.0) && !near(126.5, 128.0) && !near(126.5, 126.5));
+    assert!(near(126.49, 126.0) && !near(126.49, 127.0));
+    assert!(near(126.51, 127.0) && !near(126.51, 126.0));
+}
+
 proptest! {
     #![proptest_config(ProptestConfig { cases: 120, ..ProptestConfig::default() })]
 
@@ -1534,15 +1629,9 @@ proptest! {
         d.layers = s.layers.iter().map(build).collect();
         prop_assume!(supports(&d) && split::supports(&d));
         // Both are exact up to float rounding, which a mode that jumps can magnify (see [`jumps`]).
+        // So can rounding to the document's levels, which `assert_split_agrees` allows for.
         prop_assume!(!any_layer(&d.layers, &|l| jumps(l.blend)));
-        let via = split_render(&d);
-        let exact = render_cmyk(&d, via.rect).unwrap_or_else(|| panic!("supported"));
-        for (i, (g, w)) in via.px.iter().zip(&exact.px).enumerate() {
-            prop_assert!((g[4] - w[4]).abs() <= 1e-5, "alpha {i}: {g:?} vs {w:?}");
-            if w[4] > 1e-4 {
-                prop_assert!((0..4).all(|c| (g[c] - w[c]).abs() <= 1e-5), "ink {i}: {g:?} vs {w:?}");
-            }
-        }
+        assert_split_agrees(&d);
     }
 
     /// The RGB compositor treats every channel on its own for everything the split route
