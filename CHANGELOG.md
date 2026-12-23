@@ -4,6 +4,8 @@ Notable changes to MagicPic. Releases are cut as described in [`docs/releasing.m
 
 ## Unreleased
 
+## 0.24.1 - 2026-12-23
+
 - MCP: `doc_save` and `doc_export` no longer replace a file that this session did not write, in
   both modes: with one folder for reading and writing, the default, an export under a photograph's
   own name destroyed the original. `overwrite: true` replaces it when the person asked for that.

@@ -4170,7 +4170,7 @@ checksum = "373f5eceeeab7925e0c1098212f2fbc4d416adec9d35051a6ab251e824c1854a"
 
 [[package]]
 name = "magicpic"
-version = "0.24.0"
+version = "0.24.1"
 dependencies = [
  "arboard",
  "async-io",
@@ -4225,7 +4225,7 @@ dependencies = [
 
 [[package]]
 name = "magicpic-affinity"
-version = "0.24.0"
+version = "0.24.1"
 dependencies = [
  "crc32fast",
  "flate2",
@@ -4235,7 +4235,7 @@ dependencies = [
 
 [[package]]
 name = "magicpic-algo"
-version = "0.24.0"
+version = "0.24.1"
 dependencies = [
  "criterion",
  "magicpic-color",
@@ -4250,7 +4250,7 @@ dependencies = [
 
 [[package]]
 name = "magicpic-automation"
-version = "0.24.0"
+version = "0.24.1"
 dependencies = [
  "base64 0.23.1",
  "cap-std",
@@ -4284,7 +4284,7 @@ dependencies = [
 
 [[package]]
 name = "magicpic-cli"
-version = "0.24.0"
+version = "0.24.1"
 dependencies = [
  "chrono",
  "clap",
@@ -4312,7 +4312,7 @@ dependencies = [
 
 [[package]]
 name = "magicpic-cms"
-version = "0.24.0"
+version = "0.24.1"
 dependencies = [
  "moxcms",
  "rayon",
@@ -4320,7 +4320,7 @@ dependencies = [
 
 [[package]]
 name = "magicpic-codecs"
-version = "0.24.0"
+version = "0.24.1"
 dependencies = [
  "craft-heif",
  "craft-jpeg",
@@ -4344,7 +4344,7 @@ dependencies = [
 
 [[package]]
 name = "magicpic-color"
-version = "0.24.0"
+version = "0.24.1"
 dependencies = [
  "magicpic-cms",
  "serde",
@@ -4352,7 +4352,7 @@ dependencies = [
 
 [[package]]
 name = "magicpic-compose"
-version = "0.24.0"
+version = "0.24.1"
 dependencies = [
  "criterion",
  "magicpic-cms",
@@ -4368,7 +4368,7 @@ dependencies = [
 
 [[package]]
 name = "magicpic-doc"
-version = "0.24.0"
+version = "0.24.1"
 dependencies = [
  "magicpic-color",
  "magicpic-geom",
@@ -4379,7 +4379,7 @@ dependencies = [
 
 [[package]]
 name = "magicpic-engine"
-version = "0.24.0"
+version = "0.24.1"
 dependencies = [
  "base64 0.22.1",
  "blake3",
@@ -4422,7 +4422,7 @@ dependencies = [
 
 [[package]]
 name = "magicpic-format"
-version = "0.24.0"
+version = "0.24.1"
 dependencies = [
  "blake3",
  "craft-pcraft-format",
@@ -4446,14 +4446,14 @@ dependencies = [
 
 [[package]]
 name = "magicpic-geom"
-version = "0.24.0"
+version = "0.24.1"
 dependencies = [
  "serde",
 ]
 
 [[package]]
 name = "magicpic-gpu"
-version = "0.24.0"
+version = "0.24.1"
 dependencies = [
  "bytemuck",
  "half",
@@ -4474,7 +4474,7 @@ dependencies = [
 
 [[package]]
 name = "magicpic-io"
-version = "0.24.0"
+version = "0.24.1"
 dependencies = [
  "blake3",
  "craft-docpath",
@@ -4514,18 +4514,18 @@ dependencies = [
 
 [[package]]
 name = "magicpic-ipp"
-version = "0.24.0"
+version = "0.24.1"
 
 [[package]]
 name = "magicpic-ops"
-version = "0.24.0"
+version = "0.24.1"
 dependencies = [
  "magicpic-doc",
 ]
 
 [[package]]
 name = "magicpic-paint"
-version = "0.24.0"
+version = "0.24.1"
 dependencies = [
  "magicpic-cms",
  "magicpic-color",
@@ -4539,7 +4539,7 @@ dependencies = [
 
 [[package]]
 name = "magicpic-plugins"
-version = "0.24.0"
+version = "0.24.1"
 dependencies = [
  "magicpic-color",
  "magicpic-geom",
@@ -4555,7 +4555,7 @@ dependencies = [
 
 [[package]]
 name = "magicpic-psd"
-version = "0.24.0"
+version = "0.24.1"
 dependencies = [
  "encoding_rs",
  "flate2",
@@ -4567,7 +4567,7 @@ dependencies = [
 
 [[package]]
 name = "magicpic-raster"
-version = "0.24.0"
+version = "0.24.1"
 dependencies = [
  "crc32fast",
  "lz4_flex",
@@ -4583,7 +4583,7 @@ dependencies = [
 
 [[package]]
 name = "magicpic-raw"
-version = "0.24.0"
+version = "0.24.1"
 dependencies = [
  "flate2",
  "image",
@@ -4598,7 +4598,7 @@ dependencies = [
 
 [[package]]
 name = "magicpic-tablet"
-version = "0.24.0"
+version = "0.24.1"
 dependencies = [
  "block2 0.6.2",
  "log",
@@ -4613,7 +4613,7 @@ dependencies = [
 
 [[package]]
 name = "magicpic-testkit"
-version = "0.24.0"
+version = "0.24.1"
 dependencies = [
  "memory-stats",
  "serde_json",
@@ -4621,7 +4621,7 @@ dependencies = [
 
 [[package]]
 name = "magicpic-text"
-version = "0.24.0"
+version = "0.24.1"
 dependencies = [
  "flate2",
  "magicpic-color",
@@ -4636,7 +4636,7 @@ dependencies = [
 
 [[package]]
 name = "magicpic-ui-egui"
-version = "0.24.0"
+version = "0.24.1"
 dependencies = [
  "base64 0.23.1",
  "chrono",
@@ -4685,7 +4685,7 @@ dependencies = [
 
 [[package]]
 name = "magicpic-vector"
-version = "0.24.0"
+version = "0.24.1"
 dependencies = [
  "magicpic-color",
  "magicpic-doc",
@@ -4696,7 +4696,7 @@ dependencies = [
 
 [[package]]
 name = "magicpic-web"
-version = "0.24.0"
+version = "0.24.1"
 dependencies = [
  "eframe",
  "egui",
@@ -4719,7 +4719,7 @@ dependencies = [
 
 [[package]]
 name = "magicpic-web-boot"
-version = "0.24.0"
+version = "0.24.1"
 dependencies = [
  "flate2",
  "js-sys",
@@ -9760,7 +9760,7 @@ checksum = "ec7a2a501ed189703dba8b08142f057e887dfc4b2cc4db2d343ac6376ba3e0b9"
 
 [[package]]
 name = "xtask"
-version = "0.24.0"
+version = "0.24.1"
 dependencies = [
  "chrono",
  "craft-i18n",
