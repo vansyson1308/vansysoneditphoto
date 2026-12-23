@@ -729,6 +729,9 @@ pub fn native(automation: Option<magicpic_automation::AuthorizedWorkspace>) -> S
     let automation_write = automation.clone().map(|workspace| {
         Box::new(move |path: &str, bytes: &[u8]| workspace.write(path, bytes).map_err(|error| error.to_string())) as magicpic_ui_egui::AutomationWriteFn
     });
+    let automation_keep = automation
+        .clone()
+        .map(|workspace| Box::new(move |path: &str| workspace.keep_existing(path).map_err(|error| error.to_string())) as magicpic_ui_egui::AutomationKeepFn);
     let automation_open_pcraft = automation.clone().map(|workspace| {
         Box::new(move |path: &str| {
             let name = Path::new(path).file_name().and_then(|name| name.to_str()).unwrap_or(path).to_string();
@@ -769,6 +772,7 @@ pub fn native(automation: Option<magicpic_automation::AuthorizedWorkspace>) -> S
         same_file: Some(Box::new(|a: &str, b: &str| same_entry(Path::new(a), Path::new(b), same_file))),
         automation_read,
         automation_write,
+        automation_keep,
         automation_open_pcraft,
         automation_save,
         automation_command,

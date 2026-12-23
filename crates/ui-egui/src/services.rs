@@ -117,7 +117,7 @@ fn export_quality_param(params: &Value, cmd: &str) -> Result<Option<u8>, String>
 }
 
 /// An optional boolean answer named `key`.
-fn bool_choice(params: &Value, key: &str, cmd: &str) -> Result<Option<bool>, String> {
+pub(crate) fn bool_choice(params: &Value, key: &str, cmd: &str) -> Result<Option<bool>, String> {
     match params.get(key) {
         None | Some(Value::Null) => Ok(None),
         Some(Value::Bool(b)) => Ok(Some(*b)),
@@ -412,6 +412,8 @@ pub struct AutomationReadResult {
 /// Read bytes through the desktop control session's authorized read roots.
 pub type AutomationReadFn = Box<dyn FnMut(&str) -> Result<AutomationReadResult, String>>;
 
+/// Refuse a path where a file is that the control session did not write.
+pub type AutomationKeepFn = Box<dyn Fn(&str) -> Result<(), String>>;
 /// Write bytes through the desktop control session's authorized write root.
 pub type AutomationWriteFn = Box<dyn FnMut(&str, &[u8]) -> Result<(), String>>;
 
@@ -611,6 +613,9 @@ pub struct Services {
     /// using `file_dialog` and `write` with the user's authority.
     pub automation_read: Option<AutomationReadFn>,
     pub automation_write: Option<AutomationWriteFn>,
+    /// Refuses a path where a file is that automation did not write in this run (`app.save` with
+    /// `"overwrite": false`).
+    pub automation_keep: Option<AutomationKeepFn>,
     pub automation_open_pcraft: Option<AutomationOpenPcraftFn>,
     pub automation_command: Option<AutomationCommandFn>,
     /// Same policy as [`Self::automation_command`], as a function pointer the engine calls for

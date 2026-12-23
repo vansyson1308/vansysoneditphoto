@@ -392,7 +392,18 @@ async fn bridge_doc_save_without_path_forwards_app_save_for_write_back() {
     let saved = json_of(&call(&client, "doc_save", json!({})).await);
     assert_eq!(saved, json!({"saved": {}}), "no `path` is sent, not even null");
     let saved = json_of(&call(&client, "doc_save", json!({"path": "out.psd"})).await);
-    assert_eq!(saved, json!({"saved": {"path": "out.psd"}}));
+    assert_eq!(saved, json!({"saved": {"overwrite": false, "path": "out.psd"}}));
+    // The app refuses to replace a file it did not write unless the call says so, also through
+    // the raw control call.
+    let saved = json_of(&call(&client, "doc_export", json!({"path": "photo.jpg", "overwrite": true})).await);
+    assert_eq!(saved, json!({"saved": {"overwrite": true, "path": "photo.jpg"}}));
+    for (params, sent) in [
+        (json!({"path": "photo.jpg"}), json!({"overwrite": false, "path": "photo.jpg"})),
+        (json!({"path": "photo.jpg", "overwrite": true}), json!({"overwrite": true, "path": "photo.jpg"})),
+    ] {
+        let saved = json_of(&call(&client, "control_call", json!({"method": "app.save", "params": params})).await);
+        assert_eq!(saved, json!({"saved": sent}));
+    }
     client.cancel().await.unwrap();
     app.abort();
 }
@@ -404,7 +415,7 @@ async fn bridge_doc_save_forwards_targa_bits() {
     let (addr, app) = fake_app().await;
     let client = connect(MagicpicMcp::bridge(&addr, CONTROL_TOKEN).unwrap()).await;
     let saved = json_of(&call(&client, "doc_save", json!({"path": "out.tga", "tgaBits": 24})).await);
-    assert_eq!(saved, json!({"saved": {"path": "out.tga", "tgaBits": 24}}));
+    assert_eq!(saved, json!({"saved": {"overwrite": false, "path": "out.tga", "tgaBits": 24}}));
     let r = call(&client, "doc_save", json!({"path": "out.tga", "tgaBits": 16})).await;
     assert_eq!(r.is_error, Some(true), "{}", text(&r));
     assert!(text(&r).contains("24 or 32"), "{}", text(&r));
@@ -447,7 +458,7 @@ async fn bridge_doc_save_forwards_dds_options() {
     let (addr, app) = fake_app().await;
     let client = connect(MagicpicMcp::bridge(&addr, CONTROL_TOKEN).unwrap()).await;
     let saved = json_of(&call(&client, "doc_save", json!({"path": "out.dds", "ddsCompression": "DXT5", "ddsMipmaps": true})).await);
-    assert_eq!(saved, json!({"saved": {"path": "out.dds", "ddsCompression": "bc3", "ddsMipmaps": true}}));
+    assert_eq!(saved, json!({"saved": {"overwrite": false, "path": "out.dds", "ddsCompression": "bc3", "ddsMipmaps": true}}));
     let r = call(&client, "doc_save", json!({"path": "out.dds", "ddsCompression": "bc7"})).await;
     assert_eq!(r.is_error, Some(true), "{}", text(&r));
     assert!(text(&r).contains("ddsCompression"), "{}", text(&r));
@@ -486,7 +497,7 @@ async fn bridge_doc_save_forwards_tiff_options() {
     let (addr, app) = fake_app().await;
     let client = connect(MagicpicMcp::bridge(&addr, CONTROL_TOKEN).unwrap()).await;
     let saved = json_of(&call(&client, "doc_save", json!({"path": "out.tif", "tiffCompression": "lzw", "tiffTransparency": false, "tiffPyramid": true})).await);
-    assert_eq!(saved, json!({"saved": {"path": "out.tif", "tiffCompression": "lzw", "tiffTransparency": false, "tiffPyramid": true}}));
+    assert_eq!(saved, json!({"saved": {"overwrite": false, "path": "out.tif", "tiffCompression": "lzw", "tiffTransparency": false, "tiffPyramid": true}}));
     for bad in [json!({"path": "out.tif", "tiffCompression": "jpeg"}), json!({"path": "out.tif", "tiffPyramid": "yes"})] {
         let r = call(&client, "doc_save", bad.clone()).await;
         assert_eq!(r.is_error, Some(true), "{bad}: {}", text(&r));
@@ -583,9 +594,9 @@ async fn bridge_doc_save_forwards_maximize_compatibility() {
     let (addr, app) = fake_app().await;
     let client = connect(MagicpicMcp::bridge(&addr, CONTROL_TOKEN).unwrap()).await;
     let saved = json_of(&call(&client, "doc_save", json!({"path": "out.psd", "maximizeCompatibility": false})).await);
-    assert_eq!(saved, json!({"saved": {"path": "out.psd", "maximizeCompatibility": false}}));
+    assert_eq!(saved, json!({"saved": {"overwrite": false, "path": "out.psd", "maximizeCompatibility": false}}));
     let saved = json_of(&call(&client, "doc_save", json!({"path": "out.psd"})).await);
-    assert_eq!(saved, json!({"saved": {"path": "out.psd"}}));
+    assert_eq!(saved, json!({"saved": {"overwrite": false, "path": "out.psd"}}));
     client.cancel().await.unwrap();
     app.abort();
 }
@@ -697,7 +708,7 @@ async fn affinity_preview_warns_and_requires_a_new_save_path() {
         let refused = call(&client, "doc_save", json!({})).await;
         assert_eq!(refused.is_error, Some(true), "{}", text(&refused));
         assert!(text(&refused).contains("pass `path`"), "{}", text(&refused));
-        let native = call(&client, "doc_save", json!({"path": "source.af"})).await;
+        let native = call(&client, "doc_save", json!({"path": "source.af", "overwrite": true})).await;
         assert_eq!(native.is_error, Some(true));
         assert!(text(&native).contains("Affinity export"));
         assert_eq!(std::fs::read(dir.join(name)).unwrap(), bytes);
@@ -729,8 +740,21 @@ async fn save_without_path_never_flattens_over_the_opened_file() {
     assert!(refused(&r), "{}", text(&r));
     assert_eq!(std::fs::read(dir.join("seed.jpg")).unwrap(), jpg);
 
-    // An explicit path, even the opened file's own, still writes and reports what was lost.
-    let r = json_of(&call(&client, "doc_save", json!({"path": "seed.jpg"})).await);
+    // Nor does a path of its own replace the opened photograph, or another one, by accident.
+    for (tool, path) in [("doc_save", "seed.jpg"), ("doc_export", "seed.jpg"), ("doc_export", "seed.png")] {
+        for path in [path.to_string(), dir.join(path).to_string_lossy().into_owned()] {
+            let e = text(&call(&client, tool, json!({"path": path})).await).to_string();
+            assert!(e.contains("left untouched") && e.contains("overwrite"), "{tool} {path}: {e}");
+        }
+    }
+    assert_eq!(std::fs::read(dir.join("seed.jpg")).unwrap(), jpg);
+    assert_eq!(std::fs::read(dir.join("seed.png")).unwrap(), png);
+    // A file this session wrote can be written again without asking.
+    json_of(&call(&client, "doc_export", json!({"path": "mine.jpg"})).await);
+    json_of(&call(&client, "doc_export", json!({"path": "mine.jpg", "quality": 60})).await);
+
+    // Told to replace it, an explicit path writes and reports what was lost.
+    let r = json_of(&call(&client, "doc_save", json!({"path": "seed.jpg", "overwrite": true})).await);
     assert!(r["warnings"].to_string().contains("lossy"), "{r}");
 
     // A layered file saves in place in its own format, but not converted over itself.
@@ -743,6 +767,19 @@ async fn save_without_path_never_flattens_over_the_opened_file() {
     assert_eq!(std::fs::read(dir.join("layered.psd")).unwrap(), psd);
     assert_eq!(json_of(&call(&client, "doc_save", json!({})).await)["path"], "layered.psd");
     assert!(magicpic_io::is_psd(&std::fs::read(dir.join("layered.psd")).unwrap()));
+
+    // In a later session a document's own layered file is still its own, in its own format only.
+    let later = connect(headless_in(&dir)).await;
+    json_of(&call(&later, "doc_open", json!({"path": "layered.psd"})).await);
+    json_of(&call(&later, "doc_save", json!({"path": "layered.psd"})).await);
+    let later2 = connect(headless_in(&dir)).await;
+    json_of(&call(&later2, "doc_open", json!({"path": "seed.png"})).await);
+    let e = call(&later2, "doc_save", json!({"path": "layered.psd"})).await;
+    assert!(text(&e).contains("left untouched"), "another document's file: {}", text(&e));
+    json_of(&call(&later2, "doc_open", json!({"path": "layered.psd"})).await);
+    assert!(text(&call(&later2, "doc_save", json!({"path": "layered.psd", "format": "png"})).await).contains("left untouched"));
+    later.cancel().await.unwrap();
+    later2.cancel().await.unwrap();
 
     // Once saved as .pcraft, a flat-born document saves in place there.
     json_of(&call(&client, "doc_select", json!({"index": 0})).await);
@@ -790,7 +827,11 @@ async fn ordered_read_roots_preserve_save_identity_over_mcp() {
     assert_eq!(std::fs::read(library.join("same.pcraft")).unwrap(), original_library);
     assert_eq!(std::fs::read(work.join("same.pcraft")).unwrap(), original_work);
 
-    json_of(&call(&client, "doc_save", json!({"path": "same.pcraft"})).await);
+    // The library's document is not the work folder's one of the same name.
+    let kept = call(&client, "doc_save", json!({"path": "same.pcraft"})).await;
+    assert!(text(&kept).contains("left untouched"), "{}", text(&kept));
+    assert_eq!(std::fs::read(work.join("same.pcraft")).unwrap(), original_work);
+    json_of(&call(&client, "doc_save", json!({"path": "same.pcraft", "overwrite": true})).await);
     json_of(&call(&client, "command_run", json!({"id": "layer.new.layer", "params": {"name": "Work edit"}})).await);
     assert_eq!(json_of(&call(&client, "doc_save", json!({})).await)["path"], "same.pcraft");
     let reopened = json_of(&call(&client, "doc_open", json!({"path": work.join("same.pcraft").to_string_lossy()})).await);

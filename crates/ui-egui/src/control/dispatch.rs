@@ -1586,12 +1586,17 @@ fn app_methods(app: &mut MagicpicApp, ctx: &egui::Context, req: &ControlRequest)
             },
             None => err("missing `path`"),
         },
-        "app.save" => match crate::FormatChoices::from_params(p, "app.save") {
-            Ok(choices) => {
+        "app.save" => match crate::FormatChoices::from_params(p, "app.save")
+            .and_then(|c| Ok((c, crate::services::bool_choice(p, "overwrite", "app.save")?.unwrap_or(true))))
+        {
+            Ok((choices, overwrite)) => {
                 let path = str_param(p, "path").map(str::to_string);
                 run_waiting(app, wait_param(p), move |app| {
                     // Saving bypasses `menus::invoke`: a Type box drag in progress applies its box first.
                     crate::type_box_preview::end_drag(app);
+                    if let Some(path) = path.as_deref().filter(|_| !overwrite) {
+                        app.keep_existing(path)?;
+                    }
                     app.save_automation_with(path, choices)
                 })
             }

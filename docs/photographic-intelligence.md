@@ -82,7 +82,8 @@ All go through `command_run` in both modes, headless and the running app. `photo
 Over MCP two tools work on files that are not open (headless mode): `photos_sheet` shows up to 24
 pictures of a folder on one sheet, with stable ids, what was measured, and which belong together
 (a burst, or nearly the same picture); `photos_select` writes the choice with its reasons to a
-new JSON file. Neither moves, rates or deletes a photograph. `doc_save` and `doc_export` take
+new JSON file. Neither moves, rates or deletes a photograph. A save under the name of a file this
+session did not write is refused, so an export never takes the place of the original by accident. `doc_save` and `doc_export` take
 `metadata: "noLocation" | "none"` for a copy that does not say where it was taken.
 
 ## Plans
