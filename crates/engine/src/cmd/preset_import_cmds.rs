@@ -7,6 +7,8 @@
 //! - `brush.presets.importImage` turns an image file (anything File › Open reads: PNG, JPEG,
 //!   TIFF, PSD…) into a sampled-tip brush preset, as Edit › Define Brush Preset does with a
 //!   selection: dark pixels paint, white and transparent ones don't (TOOL-213-12).
+//! - `brush.presets.importMyb` adds a MyPaint brush (`.myb`) to the brush library, painted by
+//!   [`magicpic_paint::mypaint`].
 //! - `gradient.presets.importGrd` adds the gradients of a `.grd` file (version 5) to the
 //!   Gradients panel as one group.
 //!
@@ -279,6 +281,35 @@ fn import_image(s: &mut Session, p: &Value) -> Result<Value> {
     Ok(json!({ "name": name, "width": tw, "height": th }))
 }
 
+/// Brushes panel › Import Brushes… with a MyPaint brush: a new preset named after the file (never
+/// overwriting one), made the current brush unless `select` is false.
+fn import_myb(s: &mut Session, p: &Value) -> Result<Value> {
+    use magicpic_paint::mypaint::MAX_TEXT_BYTES;
+    let cmd = "brush.presets.importMyb";
+    let (bytes, stem) = file_bytes_limited(p, cmd, ".myb file", MAX_TEXT_BYTES as u64)?;
+    let text = |k: &str| match p.get(k) {
+        None => Ok(None),
+        Some(v) => v.as_str().map(str::trim).filter(|v| !v.is_empty()).map(Some).ok_or_else(|| bad(cmd, format!("`{k}` must be a non-empty string"))),
+    };
+    let name = text("name")?.unwrap_or(if stem.trim().is_empty() { "Imported Brush" } else { stem.trim() });
+    let group = text("group")?.unwrap_or("MyPaint");
+    let source = std::str::from_utf8(&bytes).map_err(|_| bad(cmd, "not a MyPaint brush file (.myb): it is not text"))?;
+    let brush = magicpic_paint::MyPaintBrush::import(source).map_err(|e| bad(cmd, format!("not a readable MyPaint brush (.myb): {e}")))?;
+    let name = UniqueNames::new(s.tools.presets.iter().map(|x| x.name.as_str())).unique(name);
+    let (size, erases) = (brush.size, brush.mypaint.as_ref().is_some_and(magicpic_paint::MyPaintBrush::erases));
+    let preset =
+        magicpic_paint::BrushPreset { name: name.clone(), brush, builtin: false, group: group.to_string(), folder: Vec::new(), captures: Default::default() };
+    let picked = preset.brush.clone().picked_over(&s.tools.brush);
+    s.tools.presets.push(preset);
+    s.brush_presets_changed();
+    if p.get("select").and_then(Value::as_bool).unwrap_or(true) {
+        s.tools.brush = picked;
+        s.tools.current_preset = Some(name.clone());
+        s.tools.brush_changed();
+    }
+    Ok(json!({ "name": name, "group": group, "size": size, "eraser": erases }))
+}
+
 /// Brush-file import command specs.
 pub fn specs() -> Vec<CommandSpec> {
     vec![
@@ -300,6 +331,16 @@ pub fn specs() -> Vec<CommandSpec> {
             params: r##"{"path":"image file (PNG, JPEG, TIFF, PSD…)"?,"data":base64 bytes?,"fileName":string? (with data: the file's name, for its format and the default preset name),"name":string?=file name,"select":bool=true (make it the current brush)} → {name, width, height}"##,
             enabled: always,
             run: import_image,
+            journal: true,
+        },
+        CommandSpec {
+            id: "brush.presets.importMyb",
+            label: "Import MyPaint Brush…",
+            menu: &[],
+            shortcut: None,
+            params: r##"{"path":"MyPaint brush file (.myb, version 3)"?,"data":base64 bytes?,"name":string?=file name,"group":string="MyPaint","select":bool=true (make it the current brush)} → {name, group, size, eraser (it erases)}"##,
+            enabled: always,
+            run: import_myb,
             journal: true,
         },
         CommandSpec {
@@ -528,6 +569,64 @@ mod tests {
         let r = s.execute("brush.presets.importAbr", json!({"path": path.to_string_lossy()})).unwrap();
         assert_eq!((r["group"].as_str(), r["imported"][0].as_str(), r["version"].as_u64()), (Some("My Set"), Some("Speckle"), Some(6)));
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    const CHALK: &str = include_str!("../../../paint/assets/mypaint/chalk.myb");
+
+    #[test]
+    fn a_mypaint_brush_imports_and_paints() {
+        let mut s = Session::new();
+        let before = s.tools.presets.len();
+        s.execute("file.new", json!({"width": 80, "height": 60})).unwrap();
+        s.execute("tools.setBrush", json!({"smoothing": {"enabled": true, "amount": 0.4}})).unwrap();
+        let data = magicpic_paint::tile::b64_encode(CHALK.as_bytes());
+        let r = s.execute("brush.presets.importMyb", json!({"data": data, "name": "Street Chalk"})).unwrap();
+        assert_eq!((r["name"].as_str(), r["group"].as_str(), r["eraser"].as_bool()), (Some("Street Chalk"), Some("MyPaint"), Some(false)));
+        assert_eq!(s.tools.presets.len(), before + 1);
+        assert!(s.tools.brush.mypaint.is_some() && s.tools.brush.smoothing.amount == 0.4, "smoothing stays the tool's");
+        assert_eq!(s.tools.current_preset.as_deref(), Some("Street Chalk"));
+        // Never over an existing preset.
+        let r = s.execute("brush.presets.importMyb", json!({"data": data, "name": "Street Chalk", "select": false})).unwrap();
+        assert_eq!(r["name"], "Street Chalk 2");
+
+        s.execute("paint.stroke", json!({"points": [[10, 30, 1.0], [40, 25, 1.0], [70, 32, 1.0]], "size": 12, "seed": 4, "color": "#000000"})).unwrap();
+        let doc = &s.active().unwrap().doc;
+        let marks = magicpic_compose::render(doc, doc.bounds()).px.iter().filter(|c| c[0] < 0.9).count();
+        assert!(marks > 30, "{marks}");
+        // Choosing a tip goes back to an ordinary brush.
+        s.execute("tools.setBrush", json!({"size": 20})).unwrap();
+        assert!(s.tools.brush.mypaint.is_some());
+        s.execute("tools.setBrush", json!({"tip": "round"})).unwrap();
+        assert!(s.tools.brush.mypaint.is_none());
+    }
+
+    #[test]
+    fn a_mypaint_eraser_erases_with_the_brush() {
+        let mut s = Session::new();
+        s.execute("file.new", json!({"width": 40, "height": 40, "background": "transparent"})).unwrap();
+        s.execute("paint.stroke", json!({"points": [[0, 20], [40, 20]], "size": 30})).unwrap();
+        let text = r#"{"version":3,"settings":{"eraser":{"base_value":1.0,"inputs":{}},"opaque":{"base_value":1.0,"inputs":{}},"dabs_per_actual_radius":{"base_value":2.0,"inputs":{}},"radius_logarithmic":{"base_value":2.0,"inputs":{}}}}"#;
+        let r = s.execute("brush.presets.importMyb", json!({"data": magicpic_paint::tile::b64_encode(text.as_bytes())})).unwrap();
+        assert_eq!((r["name"].as_str(), r["eraser"].as_bool()), (Some("Imported Brush"), Some(true)));
+        let alpha = |s: &Session| {
+            let doc = &s.active().unwrap().doc;
+            magicpic_compose::render(doc, doc.bounds()).px.iter().map(|c| c[3]).sum::<f32>()
+        };
+        let full = alpha(&s);
+        s.execute("paint.stroke", json!({"points": [[0, 20], [20, 20], [40, 20]]})).unwrap();
+        assert!(alpha(&s) < full * 0.9, "{} of {full}", alpha(&s));
+    }
+
+    #[test]
+    fn a_bad_mypaint_file_changes_nothing() {
+        let mut s = Session::new();
+        let before = (s.tools.presets.len(), s.tools.brush.clone());
+        for bytes in [&b"# mypaint brush file\nversion 2"[..], b"\xff\xfe\x00", b"", b"{\"version\":3,\"settings\":7}"] {
+            let e = s.execute("brush.presets.importMyb", json!({"data": magicpic_paint::tile::b64_encode(bytes)})).unwrap_err().to_string();
+            assert!(e.contains("MyPaint"), "{e}");
+        }
+        assert!(s.execute("brush.presets.importMyb", json!({})).is_err());
+        assert_eq!((s.tools.presets.len(), s.tools.brush.clone()), before);
     }
 
     /// Importing a file named like an existing group keeps that group's brushes, edited or moved

@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::curve::ResponseCurve;
 use crate::mixer::MixerSettings;
+use crate::mypaint::MyPaintBrush;
 use crate::tile::{GrayTile, StoredTile};
 
 /// Largest brush diameter accepted by the rasterizer and brush controls.
@@ -617,6 +618,9 @@ pub struct BrushSettings {
     pub locks: SectionLocks,
     /// Mixer Brush options (Wet, Load, Mix, Flow, Sample All Layers) used by `paint.mixerBrush`.
     pub mixer: MixerSettings,
+    /// A MyPaint brush: the Brush and the Eraser paint with its dabs, sized, coloured and composited
+    /// by the settings here. The tip and the dynamics sections above don't apply then.
+    pub mypaint: Option<MyPaintBrush>,
     /// Random seed for jitters (commands derive it from the stroke when not given), so strokes replay.
     pub seed: u64,
 }
@@ -662,6 +666,7 @@ impl Default for BrushSettings {
             protect_texture: false,
             locks: SectionLocks::default(),
             mixer: MixerSettings::default(),
+            mypaint: None,
             seed: 0,
         }
     }

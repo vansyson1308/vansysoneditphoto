@@ -153,6 +153,10 @@ pub fn merge_brush(base: &BrushSettings, patch: &Value, cmd: &str) -> Result<Bru
     if let Some(p) = pattern {
         out.texture.pattern = p;
     }
+    // A MyPaint brush has no tip of its own, so a new tip means an ordinary brush from here on.
+    if touches(&["tip"]) && patch.get("mypaint").is_none() {
+        out.mypaint = None;
+    }
     if patch.get("size").is_some() && !touches(&["dualBrush", "size"]) {
         let new_size = out.size;
         out.size = base.size;
@@ -224,7 +228,8 @@ pub fn resolve_brush(s: &Session, p: &Value, cmd: &str) -> Result<BrushSettings>
     b.color = color(p.get("color"), s.tools.foreground);
     b.color_cmyk = s.tools.picked_cmyk([b.color[0], b.color[1], b.color[2]]).map(|k| ([b.color[0], b.color[1], b.color[2]], k));
     b.background = s.tools.background;
-    b.erase = flag(p, "erase", false);
+    // MyPaint's erasers erase with the Brush too, as they do in MyPaint.
+    b.erase = flag(p, "erase", false) || b.mypaint.as_ref().is_some_and(magicpic_paint::MyPaintBrush::erases);
     b.seed = match p.get("seed").and_then(Value::as_u64) {
         Some(v) => v,
         None => magicpic_paint::rng::seed_from_bytes(p.get("points").map(|v| v.to_string()).unwrap_or_default().as_bytes()),
@@ -301,11 +306,12 @@ fn stroke_with(s: &mut Session, cmd: &str, p: &Value, label: &str, brush: BrushS
             let unpainted = table.as_ref().map(|_| surf.clone());
             let damage = if let Some(axis) = &symmetry {
                 let reflected = axis.reflected_passes(&pts);
+                let pre = surf.clone();
                 let copies: Vec<_> = reflected
                     .iter()
                     .filter(|p| crate::symmetry_cmds::SymmetryAxis::has_distinct_mirror(&pts, p))
                     .map(|p| {
-                        let mut renderer = StrokeRenderer::new(&brush, Some(surf.format()), zoom);
+                        let mut renderer = StrokeRenderer::new(&brush, Some(pre.format()), zoom).with_canvas(&pre);
                         renderer.push(p);
                         renderer.finish();
                         renderer
@@ -314,8 +320,7 @@ fn stroke_with(s: &mut Session, cmd: &str, p: &Value, label: &str, brush: BrushS
                 if copies.is_empty() {
                     render_stroke(surf, &brush, &pts, sel.as_ref(), lock, zoom)
                 } else {
-                    let pre = surf.clone();
-                    let mut original = StrokeRenderer::new(&brush, Some(surf.format()), zoom);
+                    let mut original = StrokeRenderer::new(&brush, Some(pre.format()), zoom).with_canvas(&pre);
                     original.push(&pts);
                     original.finish();
                     original.composite_union_many(&copies, &pre, surf, sel.as_ref(), lock)
@@ -631,11 +636,12 @@ impl LiveStroke {
             let fg = table.as_ref().map_or(fg, |t| crate::mode_cmds::table_color(t, fg));
             apply_auto_erase(&mut brush, surf, pts.first(), fg, s.tools.background);
         }
-        let renderer = StrokeRenderer::new(&brush, Some(surf.format()), zoom);
-        let symmetry = s.active().and_then(|st| st.symmetry.clone());
-        let mirrors: Vec<_> = (0..symmetry.as_ref().map_or(0, |s| s.mirror_count())).map(|_| StrokeRenderer::new(&brush, Some(surf.format()), zoom)).collect();
-        let mirror_distinct = vec![false; mirrors.len()];
         let pre = surf.clone();
+        let renderer = StrokeRenderer::new(&brush, Some(pre.format()), zoom).with_canvas(&pre);
+        let symmetry = s.active().and_then(|st| st.symmetry.clone());
+        let mirrors: Vec<_> =
+            (0..symmetry.as_ref().map_or(0, |s| s.mirror_count())).map(|_| StrokeRenderer::new(&brush, Some(pre.format()), zoom).with_canvas(&pre)).collect();
+        let mirror_distinct = vec![false; mirrors.len()];
         let mut live = Self {
             doc: std::sync::Arc::new(doc),
             seed,
@@ -937,7 +943,11 @@ fn presets_list(s: &mut Session, p: &Value) -> Result<Value> {
                 "builtin": pr.builtin,
                 "size": pr.brush.size,
                 "hardness": pr.brush.hardness,
-                "tip": match &pr.brush.tip { TipShape::Round => "round", TipShape::Sampled(_) | TipShape::Stored(_) => "sampled" },
+                "tip": match &pr.brush.tip {
+                    _ if pr.brush.mypaint.is_some() => "mypaint",
+                    TipShape::Round => "round",
+                    TipShape::Sampled(_) | TipShape::Stored(_) => "sampled",
+                },
             });
             if full {
                 // Full settings embed the bitmaps: load stored tips (a tip that can't be loaded

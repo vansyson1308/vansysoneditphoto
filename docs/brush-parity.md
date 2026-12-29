@@ -115,6 +115,7 @@ tablets against Photoshop side by side.
 | Behaviour | Status | Evidence |
 |---|---|---|
 | .abr import (v1/v2/v6) and export, persistent presets, folders | done | `psd/src/abr.rs` |
+| MyPaint brushes: .myb import and a built-in MyPaint group (not in Photoshop) | done | `paint/src/mypaint.rs`, compared stroke by stroke with the engine's own drawing in `mypaint_tests.rs`. Used by the Brush and the Eraser; the tip and dynamics sections of Brush Settings don't apply. Not kept: Colorize, Posterize, Lock Alpha, spectral mixing, and smudging transparency into opaque pixels. A mouse paints at full pressure (MyPaint: half) |
 | Brushes panel: drag a folder into a folder | missing | #2014 |
 | Dragged brush preset preview | done | Cached, translucent tip thumbnail plus name in panel list/grid and the preset picker; `ui-egui/src/brushes_tab.rs`, real pointer-drag test in `brushes_tab_tests.rs` (#4225, partial) |
 | Tool presets (.tpl) | partial | Tool Presets panel exists; .tpl import not found |

@@ -331,6 +331,11 @@ Headless CLI/MCP sessions and the web build keep brush presets and the action li
 only, unless a store is attached. Gradient presets (including imported `.grd` groups) persist with
 the preferences.
 
+`brush.presets.importMyb` takes a MyPaint brush (`.myb`, version 3) as `path` or `data` and adds
+it as one preset, named after the file, in the "MyPaint" group. `brush.presets.list` reports such
+presets with `"tip": "mypaint"`; in the brush settings the file's text is `mypaint`, and setting
+`tip` (or `"mypaint": null`) goes back to an ordinary brush.
+
 `brush.presets.importAbr` and `gradient.presets.importGrd` never overwrite a group by default: a
 file whose group name is already taken imports beside it as `<group> (2)`, `<group> (3)`…, and the
 result's `group` names the one it landed in. Pass `"replace": true` to delete that group's own

@@ -916,6 +916,7 @@ fn command_uses_ambient_path(id: &str, params: &Value) -> bool {
         "actions.load"
         | "brush.presets.importAbr"
         | "brush.presets.importImage"
+        | "brush.presets.importMyb"
         | "gradient.presets.importGrd"
         | "shape.presets.importCsh"
         | "plugin.install"
