@@ -2593,6 +2593,102 @@ pub fn canvas_view(app: &mut MagicpicApp, ui: &mut egui::Ui, idx: usize, rect: R
 }
 
 #[cfg(test)]
+mod pattern_drag_tests;
+
+#[cfg(test)]
+mod tabs_tests;
+
+#[cfg(test)]
+mod doc_window_dialog_tests;
+
+#[cfg(test)]
+mod tests;
+
+#[cfg(test)]
+mod transform_controls_tests;
+
+#[cfg(test)]
+mod layer_edges_tests;
+
+#[cfg(test)]
+mod guide_ants_tests;
+
+#[cfg(test)]
+mod live_frame_tests;
+
+#[cfg(test)]
+mod sampler_cursor_tests;
+
+#[cfg(test)]
+mod display_memo_tests;
+
+#[cfg(test)]
+mod cpu_background_tests;
+
+#[cfg(test)]
+#[path = "canvas/blend_viewport_tests.rs"]
+mod blend_viewport_regression;
+
+#[cfg(test)]
+#[path = "canvas/pixel_alignment_tests.rs"]
+mod pixel_alignment_tests;
+
+pub(crate) use drag::cancel_stale_vector_drag;
+
+#[cfg(test)]
+#[path = "pen_gesture_owner_tests.rs"]
+mod pen_gesture_owner_tests;
+#[cfg(test)]
+#[path = "pen_path_visual_tests.rs"]
+mod pen_path_visual_tests;
+
+/// Between Polygonal Lasso clicks, reveal more of the image near or beyond the viewport edge.
+/// Only the view moves: fixed vertices stay in document coordinates, including while button-up.
+fn polygon_edge_scroll(app: &MagicpicApp, ctx: &egui::Context, idx: usize, rect: Rect, view: &mut View, ppp: f32) {
+    if app.ui.polygon.is_empty()
+        || app.ui.tool != Tool::PolygonLasso
+        || app.session.active_index() != Some(idx)
+        || !app.ui.dialogs.is_empty()
+        || app.camera_raw.is_some()
+        || app.discard.is_some()
+        || app.drag.is_some()
+        || !crate::menus::modal_allows(app, "select.lasso")
+        || app.ui.transform.is_some()
+        || crate::distort_ui::modal_workspace(app).is_some()
+        || ctx.text_edit_focused()
+        || egui::Popup::is_any_open(ctx)
+        || crate::hold_keys::for_frame(app, ctx, false).is_some()
+    {
+        return;
+    }
+    let Some((pointer, dt)) = ctx.input(|i| (i.focused && !i.pointer.middle_down()).then(|| i.pointer.hover_pos().map(|p| (p, i.stable_dt))).flatten()) else {
+        return;
+    };
+    let zoom = view.zoom / ppp;
+    if !pointer.x.is_finite() || !pointer.y.is_finite() || !dt.is_finite() || dt <= 0.0 || !zoom.is_finite() || zoom <= 0.0 {
+        return;
+    }
+    // Moving over a neighbouring document is not a request to pan either tiled view.
+    if arranged_cells(app, app.last_canvas_rect).is_some_and(|cells| cells.iter().any(|(other, cell)| *other != idx && cell.contains(pointer))) {
+        return;
+    }
+    let edge = 32.0_f32.min(rect.width() * 0.25).min(rect.height() * 0.25);
+    if edge <= 0.0 {
+        return;
+    }
+    let speed = |p: f32, lo: f32, hi: f32| {
+        let direction = ((edge - (hi - p)) / edge).clamp(0.0, 1.0) - ((edge - (p - lo)) / edge).clamp(0.0, 1.0);
+        if direction == 0.0 { 0.0 } else { direction.signum() * (80.0 + 520.0 * direction.abs()) }
+    };
+    let velocity = vec2(speed(pointer.x, rect.left(), rect.right()), speed(pointer.y, rect.top(), rect.bottom()));
+    let velocity = velocity * (600.0 / velocity.length().max(600.0));
+    let xf = ViewXform { rect, zoom, center: view.center, flip: app.ui.view.flip_horizontal, rotation: view.rotation, aspect: app.ui.view.display_aspect() };
+    let delta = xf.unmap_vec(velocity) * dt.min(0.05) / zoom;
+    view.center[0] += delta.x;
+    view.center[1] += delta.y;
+}
+
+#[cfg(test)]
 mod transform_outline_clip_tests {
     use super::*;
 
@@ -2623,33 +2719,6 @@ mod tap_pressure_tests {
         assert_eq!(s.pressure(), 1.0, "Use Tablet Pressure off stays full pressure");
     }
 }
-
-#[cfg(test)]
-mod pattern_drag_tests;
-
-#[cfg(test)]
-mod tabs_tests;
-
-#[cfg(test)]
-mod doc_window_dialog_tests;
-
-#[cfg(test)]
-mod tests;
-
-#[cfg(test)]
-mod transform_controls_tests;
-
-#[cfg(test)]
-mod layer_edges_tests;
-
-#[cfg(test)]
-mod guide_ants_tests;
-
-#[cfg(test)]
-mod live_frame_tests;
-
-#[cfg(test)]
-mod sampler_cursor_tests;
 
 #[cfg(test)]
 mod rotation_preview_isolation_tests {
@@ -3098,19 +3167,7 @@ mod zoom_animation_tests {
         assert!(b.zoom_transition.is_none() && b.zoom_anchor.is_none());
     }
 }
-#[cfg(test)]
-mod display_memo_tests;
 
-#[cfg(test)]
-mod cpu_background_tests;
-
-#[cfg(test)]
-#[path = "canvas/blend_viewport_tests.rs"]
-mod blend_viewport_regression;
-
-#[cfg(test)]
-#[path = "canvas/pixel_alignment_tests.rs"]
-mod pixel_alignment_tests;
 #[cfg(test)]
 mod lasso_preview_tests {
     use super::*;
@@ -3342,59 +3399,4 @@ mod multi_channel_ui_tests {
         crate::transform_tool::begin(&mut app, &egui::Context::default()).unwrap();
         assert!(app.ui.transform.as_ref().unwrap().path.is_some());
     }
-}
-
-pub(crate) use drag::cancel_stale_vector_drag;
-
-#[cfg(test)]
-#[path = "pen_gesture_owner_tests.rs"]
-mod pen_gesture_owner_tests;
-#[cfg(test)]
-#[path = "pen_path_visual_tests.rs"]
-mod pen_path_visual_tests;
-
-/// Between Polygonal Lasso clicks, reveal more of the image near or beyond the viewport edge.
-/// Only the view moves: fixed vertices stay in document coordinates, including while button-up.
-fn polygon_edge_scroll(app: &MagicpicApp, ctx: &egui::Context, idx: usize, rect: Rect, view: &mut View, ppp: f32) {
-    if app.ui.polygon.is_empty()
-        || app.ui.tool != Tool::PolygonLasso
-        || app.session.active_index() != Some(idx)
-        || !app.ui.dialogs.is_empty()
-        || app.camera_raw.is_some()
-        || app.discard.is_some()
-        || app.drag.is_some()
-        || !crate::menus::modal_allows(app, "select.lasso")
-        || app.ui.transform.is_some()
-        || crate::distort_ui::modal_workspace(app).is_some()
-        || ctx.text_edit_focused()
-        || egui::Popup::is_any_open(ctx)
-        || crate::hold_keys::for_frame(app, ctx, false).is_some()
-    {
-        return;
-    }
-    let Some((pointer, dt)) = ctx.input(|i| (i.focused && !i.pointer.middle_down()).then(|| i.pointer.hover_pos().map(|p| (p, i.stable_dt))).flatten()) else {
-        return;
-    };
-    let zoom = view.zoom / ppp;
-    if !pointer.x.is_finite() || !pointer.y.is_finite() || !dt.is_finite() || dt <= 0.0 || !zoom.is_finite() || zoom <= 0.0 {
-        return;
-    }
-    // Moving over a neighbouring document is not a request to pan either tiled view.
-    if arranged_cells(app, app.last_canvas_rect).is_some_and(|cells| cells.iter().any(|(other, cell)| *other != idx && cell.contains(pointer))) {
-        return;
-    }
-    let edge = 32.0_f32.min(rect.width() * 0.25).min(rect.height() * 0.25);
-    if edge <= 0.0 {
-        return;
-    }
-    let speed = |p: f32, lo: f32, hi: f32| {
-        let direction = ((edge - (hi - p)) / edge).clamp(0.0, 1.0) - ((edge - (p - lo)) / edge).clamp(0.0, 1.0);
-        if direction == 0.0 { 0.0 } else { direction.signum() * (80.0 + 520.0 * direction.abs()) }
-    };
-    let velocity = vec2(speed(pointer.x, rect.left(), rect.right()), speed(pointer.y, rect.top(), rect.bottom()));
-    let velocity = velocity * (600.0 / velocity.length().max(600.0));
-    let xf = ViewXform { rect, zoom, center: view.center, flip: app.ui.view.flip_horizontal, rotation: view.rotation, aspect: app.ui.view.display_aspect() };
-    let delta = xf.unmap_vec(velocity) * dt.min(0.05) / zoom;
-    view.center[0] += delta.x;
-    view.center[1] += delta.y;
 }

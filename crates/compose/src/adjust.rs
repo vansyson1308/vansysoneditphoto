@@ -324,6 +324,13 @@ pub fn apply_in(adj: &Adjustment, buf: &mut Buffer, transfer: Transfer, depth: O
 }
 
 #[cfg(test)]
+mod tone_tests;
+
+/// Legacy Brightness/Contrast scales contrast around 128 of 255 (contrast 80 keeps 128 at 128,
+/// measured on Photoshop 27.11; a 0.5 pivot moved it to 130).
+pub const LEGACY_PIVOT: f32 = 128.0 / 255.0;
+
+#[cfg(test)]
 mod lookup_tests {
     use super::*;
 
@@ -395,13 +402,6 @@ mod lookup_tests {
         assert_eq!(bayer4(-4, -4), bayer4(0, 0));
     }
 }
-
-#[cfg(test)]
-mod tone_tests;
-
-/// Legacy Brightness/Contrast scales contrast around 128 of 255 (contrast 80 keeps 128 at 128,
-/// measured on Photoshop 27.11; a 0.5 pivot moved it to 130).
-pub const LEGACY_PIVOT: f32 = 128.0 / 255.0;
 
 #[cfg(test)]
 mod lut3d_guard_tests {

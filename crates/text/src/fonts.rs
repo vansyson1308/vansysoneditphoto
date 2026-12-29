@@ -915,21 +915,6 @@ fn fontconfig_paths_from_output(output: &[u8]) -> Vec<std::path::PathBuf> {
         .collect()
 }
 
-#[cfg(all(test, target_os = "linux", not(target_arch = "wasm32")))]
-mod fontconfig_tests {
-    use super::fontconfig_paths_from_output;
-    use std::path::PathBuf;
-
-    #[test]
-    fn parses_unique_absolute_font_paths_from_fontconfig() {
-        let paths = fontconfig_paths_from_output(
-            b"/usr/share/fonts/example.ttf\nrelative.otf\n/usr/share/fonts/README.txt\n/usr/local/fonts/collection.OTC\n/usr/share/fonts/example.ttf\n\n",
-        );
-
-        assert_eq!(paths, vec![PathBuf::from("/usr/share/fonts/example.ttf"), PathBuf::from("/usr/local/fonts/collection.OTC")]);
-    }
-}
-
 /// The font files Core Text offers: the installed fonts and those activated from any other folder
 /// (a font manager, Adobe Fonts, Office, Apple's on-demand downloads). A scratch collection with
 /// fontique's Core Text backend lists them; its fonts are not used, only their files, so our own
@@ -1027,6 +1012,24 @@ pub fn localized_name(english: &str, names: &[(String, Option<String>)]) -> Opti
 
 pub fn is_hidden_family(name: &str) -> bool {
     name.starts_with('.')
+}
+
+#[cfg(test)]
+mod font_names_tests;
+
+#[cfg(all(test, target_os = "linux", not(target_arch = "wasm32")))]
+mod fontconfig_tests {
+    use super::fontconfig_paths_from_output;
+    use std::path::PathBuf;
+
+    #[test]
+    fn parses_unique_absolute_font_paths_from_fontconfig() {
+        let paths = fontconfig_paths_from_output(
+            b"/usr/share/fonts/example.ttf\nrelative.otf\n/usr/share/fonts/README.txt\n/usr/local/fonts/collection.OTC\n/usr/share/fonts/example.ttf\n\n",
+        );
+
+        assert_eq!(paths, vec![PathBuf::from("/usr/share/fonts/example.ttf"), PathBuf::from("/usr/local/fonts/collection.OTC")]);
+    }
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -1179,6 +1182,3 @@ mod tests {
         assert!(files.is_empty());
     }
 }
-
-#[cfg(test)]
-mod font_names_tests;
