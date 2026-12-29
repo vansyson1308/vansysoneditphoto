@@ -411,6 +411,11 @@ fn unpack_rgba(bytes: &[u8], width: usize, height: usize, stride: usize, order: 
     }
     Ok(out)
 }
+#[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
+fn capture(_wayland: bool, _scale: f32, _stop: &std::sync::atomic::AtomicBool, _placements: &[Placement]) -> Result<Capture, String> {
+    Err("Screen color picking is unavailable on this platform".into())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -501,8 +506,4 @@ mod tests {
         assert_eq!(find_monitor(&m, -3840, 0, 3840, 2160), Some(2));
         assert_eq!(find_monitor(&m, 0, 0, 1920, 1080), None);
     }
-}
-#[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
-fn capture(_wayland: bool, _scale: f32, _stop: &std::sync::atomic::AtomicBool, _placements: &[Placement]) -> Result<Capture, String> {
-    Err("Screen color picking is unavailable on this platform".into())
 }

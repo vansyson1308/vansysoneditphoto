@@ -214,36 +214,6 @@ impl LabelColor {
     }
 }
 
-#[cfg(test)]
-mod label_color_tests {
-    use super::LabelColor;
-
-    #[test]
-    fn layer_color_ids_and_existing_serialized_names_stay_stable() {
-        for (name, color) in [
-            ("None", LabelColor::None),
-            ("Red", LabelColor::Red),
-            ("Orange", LabelColor::Orange),
-            ("Yellow", LabelColor::Yellow),
-            ("Green", LabelColor::Green),
-            ("Blue", LabelColor::Blue),
-            ("Violet", LabelColor::Violet),
-            ("Gray", LabelColor::Gray),
-        ] {
-            assert_eq!(serde_json::to_value(color).unwrap(), name);
-            assert_eq!(serde_json::from_value::<LabelColor>(serde_json::json!(name)).unwrap(), color);
-        }
-        for c in LabelColor::ALL {
-            assert_eq!(LabelColor::from_id(c.id()), Some(c));
-            assert_eq!(serde_json::from_value::<LabelColor>(serde_json::to_value(c).unwrap()).unwrap(), c);
-        }
-        for id in ["", "Red", "0", "unknown", "🔴"] {
-            assert_eq!(LabelColor::from_id(id), None);
-        }
-        assert!(serde_json::from_value::<LabelColor>(serde_json::json!("Unknown")).is_err());
-    }
-}
-
 #[derive(Clone, Debug, PartialEq)]
 pub struct LayerMask {
     /// Grayscale surface; untouched pixels read as `default` (0 = hide, 1 = reveal).
@@ -1347,6 +1317,36 @@ impl Document {
     /// Top-most layer id, useful as the default active layer.
     pub fn top_layer(&self) -> Option<LayerId> {
         self.layers.last().map(|l| l.id)
+    }
+}
+
+#[cfg(test)]
+mod label_color_tests {
+    use super::LabelColor;
+
+    #[test]
+    fn layer_color_ids_and_existing_serialized_names_stay_stable() {
+        for (name, color) in [
+            ("None", LabelColor::None),
+            ("Red", LabelColor::Red),
+            ("Orange", LabelColor::Orange),
+            ("Yellow", LabelColor::Yellow),
+            ("Green", LabelColor::Green),
+            ("Blue", LabelColor::Blue),
+            ("Violet", LabelColor::Violet),
+            ("Gray", LabelColor::Gray),
+        ] {
+            assert_eq!(serde_json::to_value(color).unwrap(), name);
+            assert_eq!(serde_json::from_value::<LabelColor>(serde_json::json!(name)).unwrap(), color);
+        }
+        for c in LabelColor::ALL {
+            assert_eq!(LabelColor::from_id(c.id()), Some(c));
+            assert_eq!(serde_json::from_value::<LabelColor>(serde_json::to_value(c).unwrap()).unwrap(), c);
+        }
+        for id in ["", "Red", "0", "unknown", "🔴"] {
+            assert_eq!(LabelColor::from_id(id), None);
+        }
+        assert!(serde_json::from_value::<LabelColor>(serde_json::json!("Unknown")).is_err());
     }
 }
 

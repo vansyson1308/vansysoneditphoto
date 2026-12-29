@@ -206,205 +206,6 @@ fn keep_main_and_nearby(mask: &[bool], w: usize, h: usize) -> Vec<bool> {
     lab.iter().map(|l| keep.get(*l as usize).copied().unwrap_or(false)).collect()
 }
 
-#[cfg(test)]
-mod component_tests {
-    use super::{keep_main_and_nearby, margin_box, subject_at_edge};
-    use crate::segment::RgbImage;
-
-    #[test]
-    fn nearby_component_margin_and_size_boundaries() {
-        // The main 20x20 component has margin ceil(20 * .15) = 3 and a four-pixel floor.
-        // A 30x30 component raises the floor to ceil(900 * .005) = 5.
-        for (side, x, count, retained) in [(20, 42, 3, false), (20, 42, 4, true), (20, 43, 4, false), (30, 54, 4, false), (30, 54, 5, true), (30, 55, 5, false)]
-        {
-            let (w, h) = (80, 80);
-            let mut mask = vec![false; w * h];
-            for y in 20..20 + side {
-                for x in 20..20 + side {
-                    mask[y * w + x] = true;
-                }
-            }
-            for y in 25..25 + count {
-                mask[y * w + x] = true;
-            }
-            let result = keep_main_and_nearby(&mask, w, h);
-            assert!(result[20 * w + 20]);
-            assert_eq!(result[25 * w + x], retained, "side {side}, x {x}, size {count}");
-        }
-        // A qualifying nearby island is kept whether it is a head or unrelated clutter.
-    }
-
-    fn rotate(x: usize, y: usize, side: usize, turns: usize) -> (usize, usize) {
-        let (mut x, mut y) = (x, y);
-        for _ in 0..turns {
-            (x, y) = (side - 1 - y, x);
-        }
-        (x, y)
-    }
-
-    #[test]
-    fn cropped_heads_and_large_limbs_survive_on_every_edge() {
-        let side = 240;
-        for turns in 0..4 {
-            for (main, part) in [((100, 20, 140, 70), (111, 0, 129, 18)), ((80, 70, 120, 120), (122, 90, 240, 100))] {
-                let mut mask = vec![false; side * side];
-                for (x0, y0, x1, y1) in [main, part] {
-                    for y in y0..y1 {
-                        for x in x0..x1 {
-                            let (x, y) = rotate(x, y, side, turns);
-                            mask[y * side + x] = true;
-                        }
-                    }
-                }
-                let result = keep_main_and_nearby(&mask, side, side);
-                let (x, y) = rotate(part.0, part.1, side, turns);
-                assert!(result[y * side + x], "edge {turns}, part {part:?}");
-            }
-        }
-    }
-
-    #[test]
-    fn small_nearby_elongated_edge_strips_are_excluded() {
-        let side = 240;
-        for turns in 0..4 {
-            let mut mask = vec![false; side * side];
-            for (x0, y0, x1, y1) in [(70, 80, 170, 180), (112, 0, 120, 70)] {
-                for y in y0..y1 {
-                    for x in x0..x1 {
-                        let (x, y) = rotate(x, y, side, turns);
-                        mask[y * side + x] = true;
-                    }
-                }
-            }
-            let result = keep_main_and_nearby(&mask, side, side);
-            let (x, y) = rotate(112, 0, side, turns);
-            assert!(!result[y * side + x], "edge {turns}");
-        }
-    }
-
-    #[test]
-    fn narrow_edge_parts_matching_subject_are_released_on_every_edge() {
-        let side = 240;
-        let frame = 12;
-        for turns in 0..4 {
-            for (colour, expected) in [([0.8, 0.2, 0.1], true), ([0.1, 0.2, 0.8], false)] {
-                let mut img = RgbImage::new(side, side);
-                img.px.fill([0.5, 0.5, 0.5]);
-                let mut blob = vec![false; side * side];
-                for y in 60..100 {
-                    for x in 100..140 {
-                        let (x, y) = rotate(x, y, side, turns);
-                        blob[y * side + x] = true;
-                        img.px[y * side + x] = [0.8, 0.2, 0.1];
-                    }
-                }
-                for y in 0..frame {
-                    for x in 110..120 {
-                        let (x, y) = rotate(x, y, side, turns);
-                        img.px[y * side + x] = colour;
-                    }
-                }
-                let edge = |i: usize| {
-                    let (x, y) = (i % side, i / side);
-                    x < frame || y < frame || x + frame >= side || y + frame >= side
-                };
-                let near = margin_box(&blob, side, side).unwrap();
-                let released = subject_at_edge(&img, &blob, frame, near, &edge);
-                let (x, y) = rotate(110, 0, side, turns);
-                assert_eq!(released[y * side + x], expected, "edge {turns}, colour {colour:?}");
-            }
-        }
-    }
-
-    #[test]
-    fn wide_edge_parts_are_released_only_alongside_the_subject() {
-        // A dark pole along the left edge, next to the shoulder of a figure that runs off the
-        // bottom edge, stays backdrop although it runs a long way along that edge. A cream torso
-        // cut off by the bottom edge below a head (the first pass lost it, so the subject's
-        // colours do not explain it either) is still released.
-        let side = 240;
-        let frame = 12;
-        // (subject, part, part colour, released), boxes as (x0, y0, x1, y1) exclusive.
-        let cases = [((10, 100, 110, 240), (0, 0, 8, 240), [0.1, 0.1, 0.1], false), ((100, 40, 140, 80), (60, 228, 180, 240), [0.9, 0.85, 0.7], true)];
-        for turns in 0..4 {
-            for (subject, part, colour, expected) in cases {
-                let mut img = RgbImage::new(side, side);
-                img.px.fill([0.5, 0.5, 0.5]);
-                let mut blob = vec![false; side * side];
-                for (x0, y0, x1, y1) in [subject, part] {
-                    for y in y0..y1 {
-                        for x in x0..x1 {
-                            let (x, y) = rotate(x, y, side, turns);
-                            let on = (x0, y0) == (subject.0, subject.1);
-                            blob[y * side + x] = on;
-                            img.px[y * side + x] = if on { [0.8, 0.2, 0.1] } else { colour };
-                        }
-                    }
-                }
-                // As in `backdrop_pass`: the frame, minus the blob's box.
-                let (bx0, by0, bx1, by1) = margin_box(&blob, side, side).unwrap();
-                let edge = |i: usize| {
-                    let (x, y) = (i % side, i / side);
-                    let in_frame = x < frame || y < frame || x + frame >= side || y + frame >= side;
-                    in_frame && !((bx0..=bx1).contains(&x) && (by0..=by1).contains(&y))
-                };
-                let released = subject_at_edge(&img, &blob, frame, (bx0, by0, bx1, by1), &edge);
-                let (x, y) = rotate(part.0, part.1, side, turns);
-                assert_eq!(released[y * side + x], expected, "edge {turns}, part {part:?}");
-            }
-        }
-    }
-
-    #[test]
-    fn nearby_means_pixels_within_the_margin_not_just_the_box() {
-        // The main part covers 100..140 × 20..60, so its margin box is 94..=145 × 14..=65. A
-        // one-pixel diagonal streak from the corner (a cable, a rail) to (100, 100) has a box
-        // that overlaps the margin box, but none of its pixels lie in it: it is not kept. A
-        // compact part whose pixels lie inside the margin is.
-        let side = 240;
-        let mut mask = vec![false; side * side];
-        for y in 20..60 {
-            for x in 100..140 {
-                mask[y * side + x] = true;
-            }
-        }
-        for k in 0..=100 {
-            mask[k * side + k] = true;
-        }
-        for y in 30..35 {
-            for x in 142..146 {
-                mask[y * side + x] = true;
-            }
-        }
-        let result = keep_main_and_nearby(&mask, side, side);
-        assert!(result[20 * side + 100]);
-        assert!(!result[0], "the corner of the streak is kept");
-        assert!(!result[100 * side + 100], "the end of the streak is kept");
-        assert!(result[30 * side + 142], "the compact part inside the margin is dropped");
-    }
-
-    #[test]
-    fn clutter_away_from_the_subject_or_too_small_is_dropped() {
-        // The main 40x40 part has margin ceil(40 * .15) = 6 and a speck floor of
-        // ceil(1600 * .005) = 8 pixels. A 5x5 object just past the margin and a 2x3 one inside
-        // it are clutter; a 3x3 one inside it is kept.
-        let side = 240;
-        let mut mask = vec![false; side * side];
-        for (x0, y0, x1, y1) in [(100, 100, 140, 140), (147, 110, 152, 115), (110, 143, 112, 146), (120, 143, 123, 146)] {
-            for y in y0..y1 {
-                for x in x0..x1 {
-                    mask[y * side + x] = true;
-                }
-            }
-        }
-        let result = keep_main_and_nearby(&mask, side, side);
-        assert!(result[100 * side + 100]);
-        assert!(!result[110 * side + 147], "clutter past the margin is kept");
-        assert!(!result[143 * side + 110], "a speck inside the margin is kept");
-        assert!(result[143 * side + 120], "a part inside the margin is dropped");
-    }
-}
-
 /// A colour model of `samples` and the cost above which a pixel is not explained by it: what
 /// the samples themselves cost under it (99th percentile), plus a margin. `None` without samples.
 fn fit_backdrop(samples: &[[f32; 3]]) -> Option<(Gmm, f32)> {
@@ -683,4 +484,203 @@ pub fn otsu(v: &[f32]) -> f32 {
         }
     }
     (bt as f32 + 0.5) / 255.0
+}
+
+#[cfg(test)]
+mod component_tests {
+    use super::{keep_main_and_nearby, margin_box, subject_at_edge};
+    use crate::segment::RgbImage;
+
+    #[test]
+    fn nearby_component_margin_and_size_boundaries() {
+        // The main 20x20 component has margin ceil(20 * .15) = 3 and a four-pixel floor.
+        // A 30x30 component raises the floor to ceil(900 * .005) = 5.
+        for (side, x, count, retained) in [(20, 42, 3, false), (20, 42, 4, true), (20, 43, 4, false), (30, 54, 4, false), (30, 54, 5, true), (30, 55, 5, false)]
+        {
+            let (w, h) = (80, 80);
+            let mut mask = vec![false; w * h];
+            for y in 20..20 + side {
+                for x in 20..20 + side {
+                    mask[y * w + x] = true;
+                }
+            }
+            for y in 25..25 + count {
+                mask[y * w + x] = true;
+            }
+            let result = keep_main_and_nearby(&mask, w, h);
+            assert!(result[20 * w + 20]);
+            assert_eq!(result[25 * w + x], retained, "side {side}, x {x}, size {count}");
+        }
+        // A qualifying nearby island is kept whether it is a head or unrelated clutter.
+    }
+
+    fn rotate(x: usize, y: usize, side: usize, turns: usize) -> (usize, usize) {
+        let (mut x, mut y) = (x, y);
+        for _ in 0..turns {
+            (x, y) = (side - 1 - y, x);
+        }
+        (x, y)
+    }
+
+    #[test]
+    fn cropped_heads_and_large_limbs_survive_on_every_edge() {
+        let side = 240;
+        for turns in 0..4 {
+            for (main, part) in [((100, 20, 140, 70), (111, 0, 129, 18)), ((80, 70, 120, 120), (122, 90, 240, 100))] {
+                let mut mask = vec![false; side * side];
+                for (x0, y0, x1, y1) in [main, part] {
+                    for y in y0..y1 {
+                        for x in x0..x1 {
+                            let (x, y) = rotate(x, y, side, turns);
+                            mask[y * side + x] = true;
+                        }
+                    }
+                }
+                let result = keep_main_and_nearby(&mask, side, side);
+                let (x, y) = rotate(part.0, part.1, side, turns);
+                assert!(result[y * side + x], "edge {turns}, part {part:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn small_nearby_elongated_edge_strips_are_excluded() {
+        let side = 240;
+        for turns in 0..4 {
+            let mut mask = vec![false; side * side];
+            for (x0, y0, x1, y1) in [(70, 80, 170, 180), (112, 0, 120, 70)] {
+                for y in y0..y1 {
+                    for x in x0..x1 {
+                        let (x, y) = rotate(x, y, side, turns);
+                        mask[y * side + x] = true;
+                    }
+                }
+            }
+            let result = keep_main_and_nearby(&mask, side, side);
+            let (x, y) = rotate(112, 0, side, turns);
+            assert!(!result[y * side + x], "edge {turns}");
+        }
+    }
+
+    #[test]
+    fn narrow_edge_parts_matching_subject_are_released_on_every_edge() {
+        let side = 240;
+        let frame = 12;
+        for turns in 0..4 {
+            for (colour, expected) in [([0.8, 0.2, 0.1], true), ([0.1, 0.2, 0.8], false)] {
+                let mut img = RgbImage::new(side, side);
+                img.px.fill([0.5, 0.5, 0.5]);
+                let mut blob = vec![false; side * side];
+                for y in 60..100 {
+                    for x in 100..140 {
+                        let (x, y) = rotate(x, y, side, turns);
+                        blob[y * side + x] = true;
+                        img.px[y * side + x] = [0.8, 0.2, 0.1];
+                    }
+                }
+                for y in 0..frame {
+                    for x in 110..120 {
+                        let (x, y) = rotate(x, y, side, turns);
+                        img.px[y * side + x] = colour;
+                    }
+                }
+                let edge = |i: usize| {
+                    let (x, y) = (i % side, i / side);
+                    x < frame || y < frame || x + frame >= side || y + frame >= side
+                };
+                let near = margin_box(&blob, side, side).unwrap();
+                let released = subject_at_edge(&img, &blob, frame, near, &edge);
+                let (x, y) = rotate(110, 0, side, turns);
+                assert_eq!(released[y * side + x], expected, "edge {turns}, colour {colour:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn wide_edge_parts_are_released_only_alongside_the_subject() {
+        // A dark pole along the left edge, next to the shoulder of a figure that runs off the
+        // bottom edge, stays backdrop although it runs a long way along that edge. A cream torso
+        // cut off by the bottom edge below a head (the first pass lost it, so the subject's
+        // colours do not explain it either) is still released.
+        let side = 240;
+        let frame = 12;
+        // (subject, part, part colour, released), boxes as (x0, y0, x1, y1) exclusive.
+        let cases = [((10, 100, 110, 240), (0, 0, 8, 240), [0.1, 0.1, 0.1], false), ((100, 40, 140, 80), (60, 228, 180, 240), [0.9, 0.85, 0.7], true)];
+        for turns in 0..4 {
+            for (subject, part, colour, expected) in cases {
+                let mut img = RgbImage::new(side, side);
+                img.px.fill([0.5, 0.5, 0.5]);
+                let mut blob = vec![false; side * side];
+                for (x0, y0, x1, y1) in [subject, part] {
+                    for y in y0..y1 {
+                        for x in x0..x1 {
+                            let (x, y) = rotate(x, y, side, turns);
+                            let on = (x0, y0) == (subject.0, subject.1);
+                            blob[y * side + x] = on;
+                            img.px[y * side + x] = if on { [0.8, 0.2, 0.1] } else { colour };
+                        }
+                    }
+                }
+                // As in `backdrop_pass`: the frame, minus the blob's box.
+                let (bx0, by0, bx1, by1) = margin_box(&blob, side, side).unwrap();
+                let edge = |i: usize| {
+                    let (x, y) = (i % side, i / side);
+                    let in_frame = x < frame || y < frame || x + frame >= side || y + frame >= side;
+                    in_frame && !((bx0..=bx1).contains(&x) && (by0..=by1).contains(&y))
+                };
+                let released = subject_at_edge(&img, &blob, frame, (bx0, by0, bx1, by1), &edge);
+                let (x, y) = rotate(part.0, part.1, side, turns);
+                assert_eq!(released[y * side + x], expected, "edge {turns}, part {part:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn nearby_means_pixels_within_the_margin_not_just_the_box() {
+        // The main part covers 100..140 × 20..60, so its margin box is 94..=145 × 14..=65. A
+        // one-pixel diagonal streak from the corner (a cable, a rail) to (100, 100) has a box
+        // that overlaps the margin box, but none of its pixels lie in it: it is not kept. A
+        // compact part whose pixels lie inside the margin is.
+        let side = 240;
+        let mut mask = vec![false; side * side];
+        for y in 20..60 {
+            for x in 100..140 {
+                mask[y * side + x] = true;
+            }
+        }
+        for k in 0..=100 {
+            mask[k * side + k] = true;
+        }
+        for y in 30..35 {
+            for x in 142..146 {
+                mask[y * side + x] = true;
+            }
+        }
+        let result = keep_main_and_nearby(&mask, side, side);
+        assert!(result[20 * side + 100]);
+        assert!(!result[0], "the corner of the streak is kept");
+        assert!(!result[100 * side + 100], "the end of the streak is kept");
+        assert!(result[30 * side + 142], "the compact part inside the margin is dropped");
+    }
+
+    #[test]
+    fn clutter_away_from_the_subject_or_too_small_is_dropped() {
+        // The main 40x40 part has margin ceil(40 * .15) = 6 and a speck floor of
+        // ceil(1600 * .005) = 8 pixels. A 5x5 object just past the margin and a 2x3 one inside
+        // it are clutter; a 3x3 one inside it is kept.
+        let side = 240;
+        let mut mask = vec![false; side * side];
+        for (x0, y0, x1, y1) in [(100, 100, 140, 140), (147, 110, 152, 115), (110, 143, 112, 146), (120, 143, 123, 146)] {
+            for y in y0..y1 {
+                for x in x0..x1 {
+                    mask[y * side + x] = true;
+                }
+            }
+        }
+        let result = keep_main_and_nearby(&mask, side, side);
+        assert!(result[100 * side + 100]);
+        assert!(!result[110 * side + 147], "clutter past the margin is kept");
+        assert!(!result[143 * side + 110], "a speck inside the margin is kept");
+        assert!(result[143 * side + 120], "a part inside the margin is dropped");
+    }
 }

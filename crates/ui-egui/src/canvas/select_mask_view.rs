@@ -668,6 +668,68 @@ fn show(doc: &mut Document, active: Option<LayerId>, view: &View, coverage: &Cov
     }
 }
 
+#[test]
+fn sparse_edge_band_matches_dense_reference_at_canvas_edges_and_default_holes() {
+    let canvas = Rect::new(0, 0, 540, 300);
+    let mut mask = Surface::with_default(PixelFormat::GRAY8, &[1.0]);
+    mask.fill_rect(Rect::new(0, 0, 7, 18), &[0.0]);
+    mask.fill_rect(Rect::new(240, 100, 270, 280), &[0.0]);
+    mask.fill_rect(Rect::new(20, 0, 24, 5), &[0.0]);
+    let sparse = Coverage::edge_band(Some(&mask), canvas, 2);
+    let input = magicpic_algo::selection::mask_from_surface(Some(&mask), canvas);
+    let w = canvas.width() as usize;
+    let h = canvas.height() as usize;
+    let grown = magicpic_algo::matting::morph(&input, w, h, 2, true);
+    let shrunk = magicpic_algo::matting::morph(&input, w, h, 2, false);
+    for y in canvas.y0..canvas.y1 {
+        for x in canvas.x0..canvas.x1 {
+            let i = y as usize * w + x as usize;
+            let want = (grown[i] - shrunk[i]).clamp(0.0, 1.0);
+            assert!((sparse.at(x, y) - want).abs() < 1e-6, "({x},{y})");
+        }
+    }
+    assert_eq!(sparse.values.sample_channel(0, 0, 0), sparse.at(0, 0));
+    let display = sparse.surface(|v| v);
+    assert_eq!(display.sample_channel(0, 0, 0), (sparse.at(0, 0) * 255.0).round() / 255.0);
+    assert_eq!(sparse.values.tile_count(), display.tile_count());
+}
+
+#[test]
+fn sparse_brush_dabs_bound_tiles_and_apply_add_restore_formula() {
+    let canvas = Rect::new(0, 0, 100_000, 32);
+    let mut base = Surface::with_default(PixelFormat::GRAY8.with_sample(magicpic_color::SampleType::F32), &[0.25]);
+    base.fill_rect(Rect::new(100, 10, 104, 14), &[0.6]);
+    let coverage = Coverage::read(Some(&base), canvas);
+    let strokes = [
+        magicpic_algo::matting::EdgeStroke { points: vec![(101.5, 11.5)], size: 4.0, add: true },
+        magicpic_algo::matting::EdgeStroke { points: vec![(99_001.5, 11.5)], size: 4.0, add: false },
+    ];
+    let brush = magicpic_algo::matting::EdgeBrush::new(&strokes, canvas).expect("dabs paint");
+    let brush_tiles = brush.tile_coords().count();
+    assert!(brush_tiles <= 4, "distant dabs allocated {brush_tiles} tiles");
+    let original = Coverage::read(Some(&base), canvas);
+    let result = coverage.with_brush(Some(&brush), canvas);
+    assert!(result.values.tile_count() <= original.values.tile_count() + brush_tiles);
+    for (x, b) in [(101, brush.at(101, 11)), (99_001, brush.at(99_001, 11))] {
+        let v = original.at(x, 11);
+        let want = if b >= 0.0 { v.max(b) } else { v * (1.0 + b) };
+        assert!((result.at(x, 11) - want).abs() < 1e-6, "x={x}, brush={b}");
+    }
+}
+
+#[test]
+fn preview_conversion_preserves_shared_solid_tiles() {
+    let canvas = Rect::new(0, 0, 2048, 1024);
+    let mut selection = Surface::new(PixelFormat::GRAY8);
+    selection.fill_rect(canvas, &[1.0]);
+    let coverage = Coverage::read(Some(&selection), canvas);
+    let display = coverage.surface(|v| v);
+    let a = magicpic_geom::TileCoord::new(0, 0);
+    let b = magicpic_geom::TileCoord::new(3, 2);
+    assert!(Arc::ptr_eq(coverage.values.tile(a).unwrap(), coverage.values.tile(b).unwrap()));
+    assert!(Arc::ptr_eq(display.tile(a).unwrap(), display.tile(b).unwrap()));
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -815,66 +877,4 @@ mod tests {
         let shown = preview_document(&doc, active, &original, 1, None).expect("a preview");
         assert!(pixel(&shown, 19, 10)[0] > 0.99 && pixel(&shown, 21, 10)[0] < 0.01, "the selection as it was");
     }
-}
-
-#[test]
-fn sparse_edge_band_matches_dense_reference_at_canvas_edges_and_default_holes() {
-    let canvas = Rect::new(0, 0, 540, 300);
-    let mut mask = Surface::with_default(PixelFormat::GRAY8, &[1.0]);
-    mask.fill_rect(Rect::new(0, 0, 7, 18), &[0.0]);
-    mask.fill_rect(Rect::new(240, 100, 270, 280), &[0.0]);
-    mask.fill_rect(Rect::new(20, 0, 24, 5), &[0.0]);
-    let sparse = Coverage::edge_band(Some(&mask), canvas, 2);
-    let input = magicpic_algo::selection::mask_from_surface(Some(&mask), canvas);
-    let w = canvas.width() as usize;
-    let h = canvas.height() as usize;
-    let grown = magicpic_algo::matting::morph(&input, w, h, 2, true);
-    let shrunk = magicpic_algo::matting::morph(&input, w, h, 2, false);
-    for y in canvas.y0..canvas.y1 {
-        for x in canvas.x0..canvas.x1 {
-            let i = y as usize * w + x as usize;
-            let want = (grown[i] - shrunk[i]).clamp(0.0, 1.0);
-            assert!((sparse.at(x, y) - want).abs() < 1e-6, "({x},{y})");
-        }
-    }
-    assert_eq!(sparse.values.sample_channel(0, 0, 0), sparse.at(0, 0));
-    let display = sparse.surface(|v| v);
-    assert_eq!(display.sample_channel(0, 0, 0), (sparse.at(0, 0) * 255.0).round() / 255.0);
-    assert_eq!(sparse.values.tile_count(), display.tile_count());
-}
-
-#[test]
-fn sparse_brush_dabs_bound_tiles_and_apply_add_restore_formula() {
-    let canvas = Rect::new(0, 0, 100_000, 32);
-    let mut base = Surface::with_default(PixelFormat::GRAY8.with_sample(magicpic_color::SampleType::F32), &[0.25]);
-    base.fill_rect(Rect::new(100, 10, 104, 14), &[0.6]);
-    let coverage = Coverage::read(Some(&base), canvas);
-    let strokes = [
-        magicpic_algo::matting::EdgeStroke { points: vec![(101.5, 11.5)], size: 4.0, add: true },
-        magicpic_algo::matting::EdgeStroke { points: vec![(99_001.5, 11.5)], size: 4.0, add: false },
-    ];
-    let brush = magicpic_algo::matting::EdgeBrush::new(&strokes, canvas).expect("dabs paint");
-    let brush_tiles = brush.tile_coords().count();
-    assert!(brush_tiles <= 4, "distant dabs allocated {brush_tiles} tiles");
-    let original = Coverage::read(Some(&base), canvas);
-    let result = coverage.with_brush(Some(&brush), canvas);
-    assert!(result.values.tile_count() <= original.values.tile_count() + brush_tiles);
-    for (x, b) in [(101, brush.at(101, 11)), (99_001, brush.at(99_001, 11))] {
-        let v = original.at(x, 11);
-        let want = if b >= 0.0 { v.max(b) } else { v * (1.0 + b) };
-        assert!((result.at(x, 11) - want).abs() < 1e-6, "x={x}, brush={b}");
-    }
-}
-
-#[test]
-fn preview_conversion_preserves_shared_solid_tiles() {
-    let canvas = Rect::new(0, 0, 2048, 1024);
-    let mut selection = Surface::new(PixelFormat::GRAY8);
-    selection.fill_rect(canvas, &[1.0]);
-    let coverage = Coverage::read(Some(&selection), canvas);
-    let display = coverage.surface(|v| v);
-    let a = magicpic_geom::TileCoord::new(0, 0);
-    let b = magicpic_geom::TileCoord::new(3, 2);
-    assert!(Arc::ptr_eq(coverage.values.tile(a).unwrap(), coverage.values.tile(b).unwrap()));
-    assert!(Arc::ptr_eq(display.tile(a).unwrap(), display.tile(b).unwrap()));
 }

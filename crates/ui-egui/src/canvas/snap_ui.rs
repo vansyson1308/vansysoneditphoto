@@ -483,7 +483,7 @@ fn crop_handle(app: &MagicpicApp, p: [f64; 2], mods: egui::Modifiers, targets: &
                 .iter()
                 .filter_map(|line| {
                     let (gap, step) = if line.vertical { (line.pos - handle[0], v[0]) } else { (line.pos - handle[1], v[1]) };
-                    (step.abs() > 1e-9).then(|| gap / step)
+                    (step.abs() > 1e-9).then_some(gap / step)
                 })
                 .filter(|s| s.abs() <= reach)
                 .min_by(|a, b| a.abs().total_cmp(&b.abs()));

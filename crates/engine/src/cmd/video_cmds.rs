@@ -328,56 +328,6 @@ fn footage_import_options(s: &Session) -> magicpic_io::ImportOptions {
     crate::jobs::import_options(s.prefs())
 }
 
-/// Per-thread test overrides for the footage import limits. A scope restores the previous values
-/// on drop, and the thread-local keeps parallel tests from lowering each other's limits.
-#[cfg(test)]
-mod limits {
-    use std::cell::Cell;
-
-    #[derive(Clone, Copy, Default)]
-    struct Overrides {
-        psd_max_pixel_bytes: Option<u64>,
-        max_footage_bytes: Option<u64>,
-    }
-
-    thread_local! {
-        static CURRENT: Cell<Overrides> = const { Cell::new(Overrides { psd_max_pixel_bytes: None, max_footage_bytes: None }) };
-    }
-
-    /// Restores the previous overrides when dropped.
-    pub(crate) struct Scoped(Overrides);
-
-    impl Scoped {
-        /// Lowers the PSD/layered-TIFF memory admission limit for the current thread.
-        pub(crate) fn psd_max_pixel_bytes(limit: u64) -> Self {
-            Self::set(Overrides { psd_max_pixel_bytes: Some(limit), ..Default::default() })
-        }
-
-        /// Lowers the retained footage-frame limit for the current thread.
-        pub(crate) fn max_footage_bytes(limit: u64) -> Self {
-            Self::set(Overrides { max_footage_bytes: Some(limit), ..Default::default() })
-        }
-
-        fn set(next: Overrides) -> Self {
-            Self(CURRENT.with(|current| current.replace(next)))
-        }
-    }
-
-    impl Drop for Scoped {
-        fn drop(&mut self) {
-            CURRENT.with(|current| current.set(self.0));
-        }
-    }
-
-    pub(super) fn psd_max_pixel_bytes() -> Option<u64> {
-        CURRENT.with(|current| current.get().psd_max_pixel_bytes)
-    }
-
-    pub(super) fn max_footage_bytes() -> Option<u64> {
-        CURRENT.with(|current| current.get().max_footage_bytes)
-    }
-}
-
 /// The engine error for a failed page of a multi-page TIFF. A memory refusal keeps its typed form,
 /// so the UI, control channel and agents still get the required and limit fields they need to
 /// offer approval or explain the hard limit; any other failure keeps the page's text.
@@ -787,3 +737,53 @@ pub fn specs() -> Vec<CommandSpec> {
 
 #[cfg(test)]
 mod tests;
+
+/// Per-thread test overrides for the footage import limits. A scope restores the previous values
+/// on drop, and the thread-local keeps parallel tests from lowering each other's limits.
+#[cfg(test)]
+mod limits {
+    use std::cell::Cell;
+
+    #[derive(Clone, Copy, Default)]
+    struct Overrides {
+        psd_max_pixel_bytes: Option<u64>,
+        max_footage_bytes: Option<u64>,
+    }
+
+    thread_local! {
+        static CURRENT: Cell<Overrides> = const { Cell::new(Overrides { psd_max_pixel_bytes: None, max_footage_bytes: None }) };
+    }
+
+    /// Restores the previous overrides when dropped.
+    pub(crate) struct Scoped(Overrides);
+
+    impl Scoped {
+        /// Lowers the PSD/layered-TIFF memory admission limit for the current thread.
+        pub(crate) fn psd_max_pixel_bytes(limit: u64) -> Self {
+            Self::set(Overrides { psd_max_pixel_bytes: Some(limit), ..Default::default() })
+        }
+
+        /// Lowers the retained footage-frame limit for the current thread.
+        pub(crate) fn max_footage_bytes(limit: u64) -> Self {
+            Self::set(Overrides { max_footage_bytes: Some(limit), ..Default::default() })
+        }
+
+        fn set(next: Overrides) -> Self {
+            Self(CURRENT.with(|current| current.replace(next)))
+        }
+    }
+
+    impl Drop for Scoped {
+        fn drop(&mut self) {
+            CURRENT.with(|current| current.set(self.0));
+        }
+    }
+
+    pub(super) fn psd_max_pixel_bytes() -> Option<u64> {
+        CURRENT.with(|current| current.get().psd_max_pixel_bytes)
+    }
+
+    pub(super) fn max_footage_bytes() -> Option<u64> {
+        CURRENT.with(|current| current.get().max_footage_bytes)
+    }
+}
