@@ -5,7 +5,8 @@
 //! `style.presets.importAsl`, swatches (`.aco`, `.act`, `.ase`) to the Swatches panel through
 //! `swatches.import`, patterns (`.pat`) to the Patterns panel through `pattern.import`, keyboard
 //! shortcut sets (`.kys`) to Edit › Keyboard Shortcuts through
-//! [`crate::kys_import`], instead of opening as documents. Import Brushes… also takes an image
+//! [`crate::kys_import`], instead of opening as documents. MyPaint brushes (`.myb`) become brush
+//! presets through `brush.presets.importMyb`. Import Brushes… also takes an image
 //! file, which becomes a brush tip through `brush.presets.importImage` (TOOL-213-12).
 
 use serde_json::{Value, json};
@@ -16,7 +17,7 @@ use crate::MagicpicApp;
 /// the Swatches panel through [`crate::swatches_ui::import_bytes`]).
 /// `.psp` is Photoshop's live `Keyboard Shortcuts.psp` (the same XML as a `.kys`); other `.psp`
 /// settings files are refused with a clear message.
-pub const PRESET_EXTS: &[&str] = &["abr", "grd", "asl", "pat", "aco", "act", "ase", "kys", "psp"];
+pub const PRESET_EXTS: &[&str] = &["abr", "myb", "grd", "asl", "pat", "aco", "act", "ase", "kys", "psp"];
 
 fn ext(name: &str) -> String {
     std::path::Path::new(name).extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default()
@@ -27,13 +28,13 @@ pub fn is_preset_file(name: &str) -> bool {
     PRESET_EXTS.contains(&ext(name).as_str())
 }
 
-/// Image files Import Brushes… offers besides `.abr`: each becomes a sampled brush tip.
+/// Image files Import Brushes… offers besides `.abr` and `.myb`: each becomes a sampled brush tip.
 pub const BRUSH_IMAGE_EXTS: &[&str] = &["png", "jpg", "jpeg", "tif", "tiff", "psd", "psb", "bmp", "gif", "webp", "tga"];
 
 /// Brushes panel / brush preset picker › Import Brushes…: an `.abr` joins the brush library as a
 /// group (as File › Open does), an image file becomes a new brush preset with that image as its tip.
 pub fn import_brushes(app: &mut MagicpicApp) -> Result<Value, String> {
-    let exts: Vec<&str> = std::iter::once("abr").chain(BRUSH_IMAGE_EXTS.iter().copied()).collect();
+    let exts: Vec<&str> = ["abr", "myb"].into_iter().chain(BRUSH_IMAGE_EXTS.iter().copied()).collect();
     app.pick_file_bytes_filtered(&exts, |app, name, bytes| match open(app, &name, &bytes) {
         Some(r) => r.map(|()| Value::Null),
         None => import_brush_image(app, &name, &bytes),
@@ -42,12 +43,21 @@ pub fn import_brushes(app: &mut MagicpicApp) -> Result<Value, String> {
 
 /// An image file as a brush tip: a new preset named after the file, made the current brush.
 pub fn import_brush_image(app: &mut MagicpicApp, name: &str, bytes: &[u8]) -> Result<Value, String> {
-    let file = std::path::Path::new(name).file_name().map(|f| f.to_string_lossy().to_string()).unwrap_or_else(|| name.to_string());
+    import_one_brush(app, "brush.presets.importImage", name, bytes)
+}
+
+/// Import a file that holds one brush and show the new preset.
+fn import_one_brush(app: &mut MagicpicApp, cmd: &str, name: &str, bytes: &[u8]) -> Result<Value, String> {
+    let path = std::path::Path::new(name);
+    let file = path.file_name().map(|f| f.to_string_lossy().to_string()).unwrap_or_else(|| name.to_string());
     let mut p = source(name, bytes);
     if p.get("data").is_some() {
-        p["fileName"] = json!(file);
+        match (cmd, path.file_stem()) {
+            ("brush.presets.importMyb", Some(stem)) => p["name"] = json!(stem.to_string_lossy()),
+            _ => p["fileName"] = json!(file),
+        }
     }
-    let r = app.run("brush.presets.importImage", p)?;
+    let r = app.run(cmd, p)?;
     let preset = r.get("name").and_then(Value::as_str).unwrap_or_default();
     app.ui.status_error = false;
     app.ui.status = format!("Imported brush {preset} from {file}");
@@ -88,6 +98,7 @@ fn source(name: &str, bytes: &[u8]) -> Value {
 pub fn open(app: &mut MagicpicApp, name: &str, bytes: &[u8]) -> Option<Result<(), String>> {
     let (cmd, what) = match ext(name).as_str() {
         "abr" => ("brush.presets.importAbr", "brushes"),
+        "myb" => return Some(import_one_brush(app, "brush.presets.importMyb", name, bytes).map(|_| ())),
         "grd" => ("gradient.presets.importGrd", "gradients"),
         "asl" => ("style.presets.importAsl", "styles"),
         "pat" => ("pattern.import", "patterns"),
@@ -169,12 +180,26 @@ mod tests {
     fn recognises_preset_files() {
         assert!(is_preset_file("/a/b/Set.ABR"));
         assert!(is_preset_file("sunsets.grd"));
+        assert!(is_preset_file("Watercolor.myb"));
         assert!(is_preset_file("Comic Styles.ASL"));
         assert!(is_preset_file("Brand.ACO"));
         assert!(is_preset_file("exchange.ase"));
         assert!(is_preset_file("Debaser-ColourLibrary-Part6.PAT"));
         assert!(!is_preset_file("photo.psd"));
         assert!(!is_preset_file("abr"));
+    }
+
+    /// A MyPaint brush opened from the browser (bytes, no path) becomes the current brush, named
+    /// after the file.
+    #[test]
+    fn opening_a_mypaint_brush_adds_and_picks_it() {
+        let mut app = MagicpicApp::new(magicpic_engine::Session::new(), Default::default());
+        let chalk = include_bytes!("../../paint/assets/mypaint/chalk.myb");
+        open(&mut app, "Wall Chalk.myb", chalk).unwrap().unwrap();
+        assert_eq!(app.session.tools.current_preset.as_deref(), Some("Wall Chalk"));
+        assert!(app.session.tools.brush.mypaint.is_some());
+        assert!(app.ui.status.contains("Wall Chalk"), "{}", app.ui.status);
+        assert!(open(&mut app, "Broken.myb", b"{}").unwrap().is_err());
     }
 
     /// Opening `Kit.abr` when the library has a "Kit" group of the user's asks first: Import as

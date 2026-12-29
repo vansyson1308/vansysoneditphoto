@@ -1,17 +1,19 @@
 //! Built-in brush presets (our own designs; sampled tips and textures are generated procedurally).
 //!
 //! Grouped like Photoshop's default Brushes panel folders: General, Dry Media, Wet Media and
-//! Special Effects. Every preset is plain [`BrushSettings`] data, so it serialises, journals and
-//! can be edited like any user preset.
+//! Special Effects, then MyPaint: brushes from MyPaint's own pack (`assets/mypaint`, CC0). Every
+//! preset is plain [`BrushSettings`] data, so it serialises, journals and can be edited like any
+//! user preset.
 
 use crate::brush::{
     BrushPreset, BrushSettings, ColorDynamics, Control, DualBrush, Dynamic, MaskMode, Pattern, PatternStyle, Scattering, ShapeDynamics, Smoothing, Texture,
     TipShape, Transfer,
 };
+use crate::mypaint::MyPaintBrush;
 use crate::procedural::{bristle_tip, chalk_tip, charcoal_tip, grass_tip, leaf_tip, rake_tip, spatter_tip, sponge_tip, star_tip};
 
 /// Preset groups, in panel order.
-pub const GROUPS: [&str; 4] = ["General", "Dry Media", "Wet Media", "Special Effects"];
+pub const GROUPS: [&str; 5] = ["General", "Dry Media", "Wet Media", "Special Effects", "MyPaint"];
 
 fn preset(group: &str, name: &str, brush: BrushSettings) -> BrushPreset {
     BrushPreset { name: name.to_string(), brush, builtin: true, group: group.to_string(), folder: Vec::new(), captures: Default::default() }
@@ -429,6 +431,31 @@ fn special_effects(base: &BrushSettings) -> Vec<BrushPreset> {
     ]
 }
 
+/// Brushes of MyPaint's pack that show what its brush engine adds: colour picked up from the
+/// canvas, colour that varies from dab to dab, and strokes that change with speed and direction.
+const MYPAINT: [(&str, &str); 16] = [
+    ("MyPaint Acrylic with Water", include_str!("../assets/mypaint/acrylic_water.myb")),
+    ("MyPaint Blend and Paint", include_str!("../assets/mypaint/blend_paint.myb")),
+    ("MyPaint Calligraphy", include_str!("../assets/mypaint/calligraphy.myb")),
+    ("MyPaint Chalk", include_str!("../assets/mypaint/chalk.myb")),
+    ("MyPaint Charcoal", include_str!("../assets/mypaint/charcoal.myb")),
+    ("MyPaint Dry Brush", include_str!("../assets/mypaint/dry_brush.myb")),
+    ("MyPaint Fur", include_str!("../assets/mypaint/fur.myb")),
+    ("MyPaint Impressionism", include_str!("../assets/mypaint/impressionism.myb")),
+    ("MyPaint Long Grass", include_str!("../assets/mypaint/long_grass.myb")),
+    ("MyPaint Oil Paint", include_str!("../assets/mypaint/oil_paint.myb")),
+    ("MyPaint Pastel", include_str!("../assets/mypaint/pastel.myb")),
+    ("MyPaint Pointillism", include_str!("../assets/mypaint/pointillism.myb")),
+    ("MyPaint Smudge", include_str!("../assets/mypaint/smudge.myb")),
+    ("MyPaint Watercolor Expressive", include_str!("../assets/mypaint/watercolor_expressive.myb")),
+    ("MyPaint Watercolor Fringe", include_str!("../assets/mypaint/watercolor_fringe.myb")),
+    ("MyPaint Watercolor Glazing", include_str!("../assets/mypaint/watercolor_glazing.myb")),
+];
+
+fn mypaint() -> impl Iterator<Item = BrushPreset> {
+    MYPAINT.iter().filter_map(|(name, text)| Some(preset("MyPaint", name, MyPaintBrush::import(text).ok()?)))
+}
+
 impl Texture {
     fn with_pattern_size(mut self, n: u32) -> Self {
         if let Pattern::Procedural { size, .. } = &mut self.pattern {
@@ -445,6 +472,7 @@ pub fn builtin() -> Vec<BrushPreset> {
     v.extend(dry_media(&base));
     v.extend(wet_media(&base));
     v.extend(special_effects(&base));
+    v.extend(mypaint());
     v
 }
 
@@ -460,7 +488,8 @@ mod tests {
     #[test]
     fn builtins_are_grouped_and_unique() {
         let v = builtin();
-        assert!((30..=40).contains(&v.len()), "{}", v.len());
+        assert!((46..=56).contains(&v.len()), "{}", v.len());
+        assert_eq!(v.iter().filter(|p| p.brush.mypaint.is_some()).count(), MYPAINT.len());
         let mut names: Vec<&str> = v.iter().map(|p| p.name.as_str()).collect();
         names.sort_unstable();
         names.dedup();

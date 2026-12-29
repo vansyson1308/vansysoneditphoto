@@ -82,6 +82,7 @@ pub fn preview_sig(b: &BrushSettings) -> u64 {
     js(&mut h, &(b.flip_x, b.flip_y, b.aliased, b.noise, b.wet_edges, b.build_up, b.build_up_rate, b.protect_texture, b.seed));
     js(&mut h, &(&b.shape_dynamics, &b.scattering, &b.color_dynamics, &b.transfer, &b.pose, &b.smoothing));
     tip_shape_sig(&mut h, &b.tip);
+    b.mypaint.as_ref().map(|m| m.text()).hash(&mut h);
     let d = &b.dual_brush;
     js(&mut h, &(d.enabled, d.mode, d.size, d.hardness, d.roundness, d.angle, d.spacing, d.scatter, d.both_axes, d.count, d.flip));
     tip_shape_sig(&mut h, &d.tip);
@@ -126,9 +127,14 @@ pub fn preview_pixels(b: &BrushSettings, w: u32, h: u32, color: [f32; 4]) -> Vec
         })
         .collect();
     let fmt = PixelFormat::new(ColorMode::Rgb, SampleType::U8, true);
-    let mut s = magicpic_raster::Surface::new(fmt);
-    paint::apply_stroke(&mut s, &paint::Stroke { brush, points }, None, false);
     let r = magicpic_geom::Rect::new(0, 0, w as i32, h as i32);
+    let mut s = magicpic_raster::Surface::new(fmt);
+    let damage = paint::apply_stroke(&mut s, &paint::Stroke { brush: brush.clone(), points: points.clone() }, None, false);
+    if damage.is_empty() && brush.mypaint.take().is_some() {
+        // A MyPaint brush that only smudges has nothing to pick up here: show where it would go.
+        brush.opacity *= 0.35;
+        paint::apply_stroke(&mut s, &paint::Stroke { brush, points }, None, false);
+    }
     let mut px = vec![[0.0f32; 4]; (w * h) as usize];
     s.read_rgba_into(r, &mut px);
     px.iter().flat_map(|p| p.map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8)).collect()
@@ -307,6 +313,11 @@ mod tests {
         b.scattering.enabled = true;
         b.scattering.scatter.jitter = 3.0;
         assert_ne!(preview_pixels(&b, 120, 40, [1.0, 0.0, 0.0, 1.0]), px);
+        // MyPaint brushes draw their own stroke, and a pure smudge brush still shows one.
+        let presets = paint::presets::builtin();
+        let of = |name: &str| preview_pixels(&paint::presets::find(&presets, name).unwrap().brush, 120, 40, [1.0, 0.0, 0.0, 1.0]);
+        assert_ne!(of("MyPaint Chalk"), of("MyPaint Charcoal"));
+        assert!(of("MyPaint Smudge").as_chunks::<4>().0.iter().any(|p| p[3] > 40));
         // The Brush Settings strip with several sections on stays cheap to re-render.
         b.shape_dynamics.enabled = true;
         b.shape_dynamics.size.jitter = 0.4;

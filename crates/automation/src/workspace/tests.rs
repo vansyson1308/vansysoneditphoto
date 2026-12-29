@@ -788,6 +788,7 @@ fn automation_rejects_ambient_path_commands_and_preferences() {
     for (id, params) in [
         ("brush.presets.importAbr", serde_json::json!({"path": "/outside/set.abr"})),
         ("brush.presets.importImage", serde_json::json!({"path": "/outside/tip.png"})),
+        ("brush.presets.importMyb", serde_json::json!({"path": "/outside/tip.myb"})),
         ("gradient.presets.importGrd", serde_json::json!({"path": "/outside/set.grd"})),
         ("plugin.install", serde_json::json!({"path": "/outside/plugin.wasm"})),
         ("plugin.reload", serde_json::json!({"path": "/outside/plugins"})),
@@ -808,6 +809,7 @@ fn automation_rejects_ambient_path_commands_and_preferences() {
     for (id, params) in [
         ("brush.presets.importAbr", serde_json::json!({"data": "QUJD"})),
         ("brush.presets.importImage", serde_json::json!({"data": "QUJD"})),
+        ("brush.presets.importMyb", serde_json::json!({"data": "QUJD"})),
         ("gradient.presets.importGrd", serde_json::json!({"data": "QUJD"})),
         ("plugin.install", serde_json::json!({"data": "QUJD"})),
         ("swatches.import", serde_json::json!({"data": "QUJD"})),

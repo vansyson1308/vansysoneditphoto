@@ -18,6 +18,7 @@ use magicpic_raster::{Surface, from_rgba_into, to_rgba};
 
 use crate::brush::{BrushSettings, MaskMode, Pattern, TipShape};
 use crate::dynamics::{DabGenerator, grid_cell};
+use crate::mypaint::MyPaintStroke;
 use crate::retouch::{Footprint, alpha_index, over_native};
 use crate::rng::hash2;
 use crate::tile::{Mips, PatternImage};
@@ -537,6 +538,18 @@ impl CoverageMap {
         self.tiles.get(&tile_key((tx, ty))).map_or(0.0, |t| t.cov[((y - ty * COV_TILE) * COV_TILE + (x - tx * COV_TILE)) as usize])
     }
 
+    pub(crate) fn color_channels(&self) -> usize {
+        self.nc
+    }
+
+    /// Premultiplied native colour channels at a pixel; `None` without per-dab colour there.
+    #[inline]
+    pub(crate) fn color(&self, x: i32, y: i32) -> Option<&[f32]> {
+        let (tx, ty) = (x.div_euclid(COV_TILE), y.div_euclid(COV_TILE));
+        let start = ((y - ty * COV_TILE) * COV_TILE + (x - tx * COV_TILE)) as usize * self.nc;
+        self.tiles.get(&tile_key((tx, ty)))?.col.get(start..start + self.nc).filter(|c| !c.is_empty())
+    }
+
     /// Wet Edges depth at a pixel (see [`CovTile::depth`]); `None` when the stroke has none.
     #[inline]
     pub fn depth(&self, x: i32, y: i32) -> Option<f32> {
@@ -760,6 +773,8 @@ pub struct StrokeRenderer {
     dual_buf: Vec<Dab>,
     all_dabs: Option<Vec<Dab>>,
     regions: RegionPool,
+    /// A MyPaint brush makes its own dabs, in place of `generator` ([`crate::mypaint`]).
+    mypaint: Option<Box<MyPaintStroke>>,
 }
 
 /// The tile buffers [`StrokeRenderer::composite`] works in, kept from one composite to the next:
@@ -865,6 +880,7 @@ impl StrokeRenderer {
                         dual_buf: Vec::new(),
                         all_dabs: None,
                         regions: RegionPool::default(),
+                        mypaint: None,
                     })
                 }
                 Some(m) => {
@@ -901,13 +917,18 @@ impl StrokeRenderer {
     }
     /// `fmt` = target pixel format (needed for per-dab colour); `zoom` for smoothing.
     pub fn new(brush: &BrushSettings, fmt: Option<PixelFormat>, zoom: f32) -> Self {
-        let per_dab_color = brush.color_dynamics.enabled && !brush.erase && fmt.is_some();
+        // The Pencil's aliased dabs keep MagicPic's own tip.
+        let mypaint = fmt.filter(|_| !brush.aliased).and_then(|f| MyPaintStroke::new(brush, f, zoom)).map(Box::new);
+        let per_dab_color = match &mypaint {
+            Some(m) => m.colored(),
+            None => brush.color_dynamics.enabled && !brush.erase && fmt.is_some(),
+        };
         let nc = if per_dab_color { fmt.map_or(0, |f| f.mode.color_channels()) } else { 0 };
         Self {
             ctx: BrushContext::new(brush),
             generator: DabGenerator::new(brush, zoom),
             cov: CoverageMap::new(nc),
-            dual: brush.dual_brush.enabled.then(|| CoverageMap::new(0)),
+            dual: (brush.dual_brush.enabled && mypaint.is_none()).then(|| CoverageMap::new(0)),
             fmt,
             per_dab_color,
             dabs_done: 0,
@@ -917,7 +938,17 @@ impl StrokeRenderer {
             dual_buf: Vec::new(),
             all_dabs: None,
             regions: RegionPool::default(),
+            mypaint,
         }
+    }
+
+    /// The pixels the stroke starts on: MyPaint brushes that smudge pick their colour up there.
+    /// Without them such a brush only smudges its own paint.
+    pub fn with_canvas(mut self, canvas: &Surface) -> Self {
+        if let Some(m) = &mut self.mypaint {
+            m.set_canvas(canvas);
+        }
+        self
     }
 
     /// Keep a copy of every primary dab (for tests and sequential tools).
@@ -929,7 +960,7 @@ impl StrokeRenderer {
         self.all_dabs.as_deref().unwrap_or(&[])
     }
     pub fn dab_count(&self) -> usize {
-        self.dabs_done
+        self.mypaint.as_ref().map_or(self.dabs_done, |m| m.dab_count() as usize)
     }
     /// Union of the dab rectangles so far.
     pub fn bounds(&self) -> Rect {
@@ -976,23 +1007,31 @@ impl StrokeRenderer {
 
     /// See [`DabGenerator::wants_time`].
     pub fn wants_time(&self) -> bool {
-        self.generator.wants_time()
+        self.mypaint.as_ref().map_or_else(|| self.generator.wants_time(), |m| m.wants_time())
     }
 
     /// The string between the brush and the pointer while smoothing lags (see
     /// [`Smoother::string`](crate::dynamics::Smoother::string)).
     pub fn smoothing_string(&self) -> Option<([f64; 2], [f64; 2])> {
-        self.generator.smoothing_string()
+        self.mypaint.as_ref().map_or_else(|| self.generator.smoothing_string(), |m| m.smoothing_string())
     }
 
     /// Feed input points (any chunking gives the same result).
     pub fn push(&mut self, pts: &[StrokePoint]) {
+        if let Some(m) = &mut self.mypaint {
+            m.push(pts, &mut self.cov);
+            return;
+        }
         self.generator.push(pts, &mut self.dab_buf, &mut self.dual_buf);
         self.raster_pending();
     }
 
     /// End of stroke (smoothing catch-up, a lone first point).
     pub fn finish(&mut self) {
+        if let Some(m) = &mut self.mypaint {
+            m.finish(&mut self.cov);
+            return;
+        }
         self.generator.finish(&mut self.dab_buf, &mut self.dual_buf);
         self.raster_pending();
     }
@@ -1011,6 +1050,15 @@ impl StrokeRenderer {
     /// tail touches with the tail rendered in, so its `composite` draws exactly those tiles as
     /// [`finish`](Self::finish) would leave them. `None` when finishing adds nothing.
     pub fn tail_preview(&self) -> Option<StrokeRenderer> {
+        if let Some(m) = &self.mypaint {
+            // Only a stroke without a dab yet gains one by finishing, so there is nothing to copy.
+            if m.dab_count() > 0 {
+                return None;
+            }
+            let mut t = StrokeRenderer { dual: None, ..self.clone() };
+            t.finish();
+            return (!t.cov.tiles.is_empty()).then_some(t);
+        }
         let mut generator = self.generator.clone();
         let (mut dabs, mut duals) = (Vec::new(), Vec::new());
         generator.finish(&mut dabs, &mut duals);
@@ -1048,6 +1096,7 @@ impl StrokeRenderer {
             dual_buf: duals,
             all_dabs: None,
             regions: RegionPool::default(),
+            mypaint: None,
         };
         t.raster_pending();
         // Tiles whose coverage the tail doesn't change still composite the same: redraw them all.
@@ -1354,7 +1403,7 @@ pub fn render_stroke(
         return Rect::EMPTY;
     }
     let pre = target.clone();
-    let mut r = StrokeRenderer::new(brush, Some(target.format()), zoom);
+    let mut r = StrokeRenderer::new(brush, Some(target.format()), zoom).with_canvas(&pre);
     r.push(points);
     r.finish();
     r.composite(&pre, target, selection, lock_transparency, true)

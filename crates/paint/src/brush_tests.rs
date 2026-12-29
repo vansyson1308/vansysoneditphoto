@@ -1290,6 +1290,10 @@ fn presets_render_and_round_trip() {
         let mut s = Surface::new(PixelFormat::RGBA8);
         let pts: Vec<StrokePoint> = (0..20).map(|i| StrokePoint { time: i as f64 * 16.0, ..StrokePoint::new(40.0 + i as f64 * 8.0, 60.0, 0.8) }).collect();
         let dmg = render_stroke(&mut s, &p.brush, &pts, None, false, 1.0);
+        // It has no colour of its own; `mypaint_tests` smudges with it.
+        if p.name == "MyPaint Smudge" {
+            continue;
+        }
         assert!(!dmg.is_empty(), "{}", p.name);
         assert!(alpha_sum(&s, dmg) > 10.0, "{} painted nothing", p.name);
     }

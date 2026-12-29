@@ -4,6 +4,10 @@ Notable changes to MagicPic. Releases are cut as described in [`docs/releasing.m
 
 ## Unreleased
 
+- MyPaint brushes. A new MyPaint group in the Brushes panel holds 16 of them (watercolour, oil,
+  acrylic, chalk, charcoal, pastel, smudge and more): they pick colour up from the canvas, vary it
+  from dab to dab, and react to pressure, tilt and speed. Import Brushes… and File › Open take any
+  other `.myb` file, and `brush.presets.importMyb` does the same for a connected agent.
 - A click in the Type options bar, or below a variable font's sliders in the Character panel, is no
   longer lost when the scan of the installed fonts finishes between its press and its release.
 - A brush stroke drawn through the control channel (`ui.pointer`) shows up to its last point while

@@ -9,8 +9,9 @@
 //! stroke opacity (Photoshop's Opacity versus Flow).
 //!
 //! Module map: [`brush`] (the serde model), [`dynamics`] (points → dabs), [`render`] (dabs →
-//! stroke buffer → pixels), [`presets`] (built-ins), [`mixer`] (Mixer Brush), [`replace`] (Color
-//! Replacement), [`retouch`] (sequential/accumulating helpers for the retouch tools).
+//! stroke buffer → pixels), [`presets`] (built-ins), [`mixer`] (Mixer Brush), [`mypaint`]
+//! (MyPaint `.myb` brushes), [`replace`] (Color Replacement), [`retouch`] (sequential/accumulating
+//! helpers for the retouch tools).
 #![forbid(unsafe_code)]
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 
@@ -24,6 +25,7 @@ pub mod curve;
 pub mod dynamics;
 mod mip_cache;
 pub mod mixer;
+pub mod mypaint;
 pub mod outline;
 mod pattern_cache;
 pub mod presets;
@@ -42,6 +44,7 @@ pub use brush::{
 pub use curve::ResponseCurve;
 pub use mip_cache::{mip_cache_bytes, purge_mip_cache};
 pub use mixer::MixerSettings;
+pub use mypaint::MyPaintBrush;
 pub use render::{BrushContext, StrokeRenderer, UnionLive, grid_center, grid_square, render_stroke};
 pub use tile::{GrayTile, StoredTile};
 

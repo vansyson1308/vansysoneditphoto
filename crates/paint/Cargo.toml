@@ -12,7 +12,11 @@ magicpic-geom = { workspace = true }
 magicpic-color = { workspace = true }
 magicpic-raster = { workspace = true }
 serde = { workspace = true }
+serde_json = { workspace = true }
 rustc-hash = { workspace = true }
+# MyPaint brushes (`mypaint.rs`): the stroke engine and the `.myb` reader.
+hokusai-core = { workspace = true }
+hokusai-brush = { workspace = true }
 
 # Large tips rasterize, accumulate and composite in parallel (the same pixels as serially).
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
@@ -20,4 +24,3 @@ rayon = { workspace = true }
 
 [dev-dependencies]
 magicpic-cms = { workspace = true }
-serde_json = { workspace = true }
