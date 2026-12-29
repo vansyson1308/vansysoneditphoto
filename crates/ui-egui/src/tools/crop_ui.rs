@@ -1253,7 +1253,7 @@ fn dragged_frame(app: &mut MagicpicApp, p: [f64; 2], mods: Modifiers) -> Option<
         CropDrag::Resize { hx, hy, start, rect, .. } => {
             let keep = || {
                 let (w, h) = (rect[2] - rect[0], rect[3] - rect[1]);
-                (w > 0.0 && h > 0.0).then(|| w / h)
+                (w > 0.0 && h > 0.0).then_some(w / h)
             };
             let ratio = ratio.or_else(|| if mods.shift { keep() } else { None });
             Some(resized_turned(*rect, deg, *hx, *hy, [resize_at[0] - start[0], resize_at[1] - start[1]], ratio, mods.alt))

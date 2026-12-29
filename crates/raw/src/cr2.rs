@@ -136,7 +136,7 @@ fn color_data_rggb(t: &Tiff, mn: &Ifd, off: usize) -> Option<[f64; 3]> {
     let (r, g1, g2, b) = (word(0)?, word(1)?, word(2)?, word(3)?);
     let g = (g1 + g2) / 2.0;
     let plausible = (256.0..16384.0).contains(&g) && (g1 - g2).abs() <= g * 0.05 && (0.25..8.0).contains(&(r / g)) && (0.25..8.0).contains(&(b / g));
-    plausible.then(|| [r / g, 1.0, b / g])
+    plausible.then_some([r / g, 1.0, b / g])
 }
 
 /// ColorData versions whose sRAW gains (see `sraw.rs`) sit at a word offset we observed:

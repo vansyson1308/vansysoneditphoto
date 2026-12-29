@@ -127,6 +127,52 @@ fn c32(c: [f32; 4]) -> Color32 {
     Color32::from_rgba_unmultiplied((c[0] * 255.0) as u8, (c[1] * 255.0) as u8, (c[2] * 255.0) as u8, (c[3] * 255.0) as u8)
 }
 
+/// Whether blend mode `m` starts one of the groups Photoshop's blend mode lists draw a line above:
+/// Normal, Dissolve (and Pass Through, Clear) | darken | lighten | contrast | difference | colour
+/// (#5532). The first mode of a list never gets a line.
+pub(crate) fn starts_blend_group(m: BlendMode) -> bool {
+    matches!(m, BlendMode::Darken | BlendMode::Lighten | BlendMode::Overlay | BlendMode::Difference | BlendMode::Hue)
+}
+
+fn label(ui: &mut egui::Ui, s: &str) {
+    let t = Tokens::get(ui.ctx());
+    ui.label(RichText::new(s).color(t.text_dim));
+}
+
+fn empty(ui: &mut egui::Ui, s: &str) {
+    let t = Tokens::get(ui.ctx());
+    ui.add_space(6.0);
+    ui.label(RichText::new(s).color(t.text_faint));
+    ui.add_space(6.0);
+}
+
+#[cfg(test)]
+mod color_tests;
+
+#[cfg(test)]
+mod layer_pct_slider_tests;
+
+#[cfg(test)]
+mod fx_drag_tests;
+
+#[cfg(test)]
+mod unsupported_marker_tests;
+
+#[cfg(test)]
+mod type_flyout_tests;
+
+#[cfg(test)]
+mod clipping_indicator_tests;
+
+#[cfg(test)]
+mod mask_properties_tests;
+
+#[cfg(test)]
+mod compact_visual_regressions;
+
+#[cfg(test)]
+mod history_panel_select_tests;
+
 #[cfg(test)]
 mod title_tests {
     use super::{system_title_bar, title_x, window_title};
@@ -266,18 +312,6 @@ mod title_tests {
         super::sync_window_title(&mut app, &ctx);
         assert_eq!(app.last_window_title, "foo.psd \u{2014} MagicPic");
     }
-}
-
-/// Whether blend mode `m` starts one of the groups Photoshop's blend mode lists draw a line above:
-/// Normal, Dissolve (and Pass Through, Clear) | darken | lighten | contrast | difference | colour
-/// (#5532). The first mode of a list never gets a line.
-pub(crate) fn starts_blend_group(m: BlendMode) -> bool {
-    matches!(m, BlendMode::Darken | BlendMode::Lighten | BlendMode::Overlay | BlendMode::Difference | BlendMode::Hue)
-}
-
-fn label(ui: &mut egui::Ui, s: &str) {
-    let t = Tokens::get(ui.ctx());
-    ui.label(RichText::new(s).color(t.text_dim));
 }
 
 #[cfg(test)]
@@ -505,13 +539,6 @@ mod navigator_wheel_tests {
     }
 }
 
-fn empty(ui: &mut egui::Ui, s: &str) {
-    let t = Tokens::get(ui.ctx());
-    ui.add_space(6.0);
-    ui.label(RichText::new(s).color(t.text_faint));
-    ui.add_space(6.0);
-}
-
 #[cfg(test)]
 mod symmetry_theme_tests {
     use super::*;
@@ -532,9 +559,6 @@ mod symmetry_theme_tests {
         }
     }
 }
-
-#[cfg(test)]
-mod color_tests;
 
 #[cfg(test)]
 mod info_panel_sampler_tests {
@@ -1132,15 +1156,6 @@ mod snapshot_row_tests {
 }
 
 #[cfg(test)]
-mod layer_pct_slider_tests;
-
-#[cfg(test)]
-mod fx_drag_tests;
-
-#[cfg(test)]
-mod unsupported_marker_tests;
-
-#[cfg(test)]
 mod lock_tests {
     use super::*;
     use crate::canvas::{ToolEvent, tool_event};
@@ -1301,9 +1316,6 @@ mod tool_flyout_drag_tests {
         assert_eq!(app.ui.tool, Tool::Pencil, "the original button cannot activate on release");
     }
 }
-
-#[cfg(test)]
-mod type_flyout_tests;
 
 #[cfg(test)]
 mod toolbar_hidden_tests {
@@ -1840,15 +1852,6 @@ mod opacity_row_layout_tests {
 }
 
 #[cfg(test)]
-mod clipping_indicator_tests;
-
-#[cfg(test)]
-mod mask_properties_tests;
-
-#[cfg(test)]
-mod compact_visual_regressions;
-
-#[cfg(test)]
 mod properties_target_regressions {
     use super::*;
     use egui_kittest::{Harness, kittest::Queryable};
@@ -1931,8 +1934,6 @@ mod navigator_animated_zoom_tests {
     }
 }
 
-#[cfg(test)]
-mod history_panel_select_tests;
 #[cfg(test)]
 mod layer_click_type_commit_tests {
     use super::*;

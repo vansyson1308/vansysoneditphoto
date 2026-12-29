@@ -125,46 +125,6 @@ pub(crate) fn bool_choice(params: &Value, key: &str, cmd: &str) -> Result<Option
     }
 }
 
-#[cfg(test)]
-mod format_choice_tests {
-    use super::*;
-    use serde_json::json;
-
-    /// MCP `doc_export {quality}` in bridge mode (#8 of the agent setup report): one save at that
-    /// quality, nothing else changed.
-    #[test]
-    fn export_quality_applies_to_one_save() {
-        let choices = FormatChoices::from_params(&json!({"exportQuality": 95, "pcraftFullComposite": true}), "app.save").unwrap();
-        let base = ExportSettings::default();
-        let s = choices.apply(base.clone());
-        assert_eq!((s.jpeg_quality, s.webp_quality, s.webp_lossless, s.pcraft_full_composite), (Some(95), Some(95), false, true));
-        assert_eq!(
-            ExportSettings {
-                jpeg_quality: base.jpeg_quality,
-                webp_quality: base.webp_quality,
-                webp_lossless: base.webp_lossless,
-                pcraft_full_composite: base.pcraft_full_composite,
-                ..s
-            },
-            base,
-            "nothing else changes"
-        );
-        assert_eq!(FormatChoices::from_params(&json!({}), "app.save").unwrap(), FormatChoices::default());
-        for bad in [
-            json!({"exportQuality": 0}),
-            json!({"exportQuality": 101}),
-            json!({"exportQuality": 9.5}),
-            json!({"exportQuality": "95"}),
-            json!({"pcraftFullComposite": 1}),
-        ] {
-            assert!(FormatChoices::from_params(&bad, "app.save").is_err(), "{bad}");
-        }
-        let mut step = json!({});
-        choices.record(&mut step);
-        assert_eq!((&step["exportQuality"], &step["pcraftFullComposite"]), (&json!(95), &json!(true)));
-    }
-}
-
 /// `"maximizeCompatibility"` in command or control call `cmd`'s params, read as the engine reads it.
 fn maximize_param(params: &Value, cmd: &str) -> Result<Option<bool>, String> {
     magicpic_engine::file_cmds::maximize_compatibility_param(params, cmd).map_err(|e| e.to_string())
@@ -725,4 +685,44 @@ pub struct Services {
     /// while AppKit's run loop is still going crashes or hangs Touch Bar Macs (#1575, #1458).
     /// Without one, eframe closes the window and the app ends with it.
     pub quit: Option<QuitFn>,
+}
+
+#[cfg(test)]
+mod format_choice_tests {
+    use super::*;
+    use serde_json::json;
+
+    /// MCP `doc_export {quality}` in bridge mode (#8 of the agent setup report): one save at that
+    /// quality, nothing else changed.
+    #[test]
+    fn export_quality_applies_to_one_save() {
+        let choices = FormatChoices::from_params(&json!({"exportQuality": 95, "pcraftFullComposite": true}), "app.save").unwrap();
+        let base = ExportSettings::default();
+        let s = choices.apply(base.clone());
+        assert_eq!((s.jpeg_quality, s.webp_quality, s.webp_lossless, s.pcraft_full_composite), (Some(95), Some(95), false, true));
+        assert_eq!(
+            ExportSettings {
+                jpeg_quality: base.jpeg_quality,
+                webp_quality: base.webp_quality,
+                webp_lossless: base.webp_lossless,
+                pcraft_full_composite: base.pcraft_full_composite,
+                ..s
+            },
+            base,
+            "nothing else changes"
+        );
+        assert_eq!(FormatChoices::from_params(&json!({}), "app.save").unwrap(), FormatChoices::default());
+        for bad in [
+            json!({"exportQuality": 0}),
+            json!({"exportQuality": 101}),
+            json!({"exportQuality": 9.5}),
+            json!({"exportQuality": "95"}),
+            json!({"pcraftFullComposite": 1}),
+        ] {
+            assert!(FormatChoices::from_params(&bad, "app.save").is_err(), "{bad}");
+        }
+        let mut step = json!({});
+        choices.record(&mut step);
+        assert_eq!((&step["exportQuality"], &step["pcraftFullComposite"]), (&json!(95), &json!(true)));
+    }
 }

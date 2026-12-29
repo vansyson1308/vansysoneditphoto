@@ -574,7 +574,7 @@ fn sparse_resize_final_pruning(sample: SampleType) {
     let expected = resize_surface(&src, 0.5, 0.5, Resample::Nearest);
     let mut steps = ResizeSteps::new(src, 0.5, 0.5, Resample::Nearest, None);
     let mut polls = 0;
-    while !steps.passes.as_slice().is_empty() || steps.run.is_some() {
+    while !steps.passes.is_empty() || steps.run.is_some() {
         assert!(steps.step(&mut || false).is_none());
         polls += 1;
         assert!(polls < 100, "the resize passes did not finish");

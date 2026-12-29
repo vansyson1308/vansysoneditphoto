@@ -1203,49 +1203,6 @@ pub(crate) mod record {
     pub(crate) fn dock_panel_rect(_: &egui::Context, _: egui::Rect) {}
 }
 
-/// Where tests find panels and docking controls as drawn last frame.
-#[cfg(test)]
-pub(crate) mod probe {
-    use super::*;
-    use craft_ui::docking::{DockArea, Hit};
-    use egui::Rect;
-
-    pub(crate) fn hit_rect(ctx: &egui::Context, hit: &Hit<String>) -> Option<Rect> {
-        DockArea::<String>::hit_rects(ctx, area_id()).into_iter().find(|(drawn, _)| drawn == hit).map(|(_, rect)| rect)
-    }
-
-    pub(crate) fn tab_rect(ctx: &egui::Context, panel: &str) -> Option<Rect> {
-        hit_rect(ctx, &Hit::Tab(panel.to_owned()))
-    }
-
-    /// The body of `panel`, when it is its group's selected tab.
-    pub(crate) fn panel_rect(ctx: &egui::Context, panel: &str) -> Option<Rect> {
-        last_bodies(ctx).into_iter().find(|(id, _)| id == panel).map(|(_, rect)| rect)
-    }
-
-    /// The panels of the tab group holding `panel`, in tab order.
-    pub(crate) fn group_of(app: &MagicpicApp, panel: &str) -> Vec<String> {
-        let layout = app.ui.docking.as_ref().map_or_else(|| legacy(app), |workspace| workspace.layout.clone());
-        group_members(&layout, panel)
-    }
-
-    /// The tab group holding `panel`: its tab strip and its selected panel's body.
-    pub(crate) fn group_rect(app: &MagicpicApp, ctx: &egui::Context, panel: &str) -> Option<Rect> {
-        let members = group_of(app, panel);
-        let strip = DockArea::<String>::hit_rects(ctx, area_id()).into_iter().filter_map(|(hit, rect)| match hit {
-            Hit::Tab(p) | Hit::DragBar(p) | Hit::Border(p) | Hit::Overflow(p) => members.contains(&p).then_some(rect),
-            _ => None,
-        });
-        let bodies = last_bodies(ctx).into_iter().filter_map(|(id, rect)| members.contains(&id).then_some(rect));
-        strip.chain(bodies).reduce(|a, b| a.union(b))
-    }
-
-    /// [`group_rect`] of the first panel of the native `group` that is laid out.
-    pub(crate) fn native_group_rect(app: &MagicpicApp, ctx: &egui::Context, group: Group) -> Option<Rect> {
-        PANELS.iter().filter(|p| p.2 == group).find_map(|p| group_rect(app, ctx, p.0))
-    }
-}
-
 #[cfg(test)]
 mod tests;
 
@@ -1676,4 +1633,47 @@ fn panel_active(layout: &Layout<String>, panel: &str) -> bool {
         .flat_map(tree_groups)
         .find(|group| group.panels.iter().any(|id| id == panel))
         .is_some_and(|group| group.panels.get(group.active).is_some_and(|id| id == panel))
+}
+
+/// Where tests find panels and docking controls as drawn last frame.
+#[cfg(test)]
+pub(crate) mod probe {
+    use super::*;
+    use craft_ui::docking::{DockArea, Hit};
+    use egui::Rect;
+
+    pub(crate) fn hit_rect(ctx: &egui::Context, hit: &Hit<String>) -> Option<Rect> {
+        DockArea::<String>::hit_rects(ctx, area_id()).into_iter().find(|(drawn, _)| drawn == hit).map(|(_, rect)| rect)
+    }
+
+    pub(crate) fn tab_rect(ctx: &egui::Context, panel: &str) -> Option<Rect> {
+        hit_rect(ctx, &Hit::Tab(panel.to_owned()))
+    }
+
+    /// The body of `panel`, when it is its group's selected tab.
+    pub(crate) fn panel_rect(ctx: &egui::Context, panel: &str) -> Option<Rect> {
+        last_bodies(ctx).into_iter().find(|(id, _)| id == panel).map(|(_, rect)| rect)
+    }
+
+    /// The panels of the tab group holding `panel`, in tab order.
+    pub(crate) fn group_of(app: &MagicpicApp, panel: &str) -> Vec<String> {
+        let layout = app.ui.docking.as_ref().map_or_else(|| legacy(app), |workspace| workspace.layout.clone());
+        group_members(&layout, panel)
+    }
+
+    /// The tab group holding `panel`: its tab strip and its selected panel's body.
+    pub(crate) fn group_rect(app: &MagicpicApp, ctx: &egui::Context, panel: &str) -> Option<Rect> {
+        let members = group_of(app, panel);
+        let strip = DockArea::<String>::hit_rects(ctx, area_id()).into_iter().filter_map(|(hit, rect)| match hit {
+            Hit::Tab(p) | Hit::DragBar(p) | Hit::Border(p) | Hit::Overflow(p) => members.contains(&p).then_some(rect),
+            _ => None,
+        });
+        let bodies = last_bodies(ctx).into_iter().filter_map(|(id, rect)| members.contains(&id).then_some(rect));
+        strip.chain(bodies).reduce(|a, b| a.union(b))
+    }
+
+    /// [`group_rect`] of the first panel of the native `group` that is laid out.
+    pub(crate) fn native_group_rect(app: &MagicpicApp, ctx: &egui::Context, group: Group) -> Option<Rect> {
+        PANELS.iter().filter(|p| p.2 == group).find_map(|p| group_rect(app, ctx, p.0))
+    }
 }
