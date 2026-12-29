@@ -12,6 +12,7 @@ magicpic-geom = { workspace = true }
 magicpic-color = { workspace = true }
 magicpic-raster = { workspace = true }
 serde = { workspace = true }
+serde_json = { workspace = true }
 rustc-hash = { workspace = true }
 # MyPaint brushes (`mypaint.rs`): the stroke engine and the `.myb` reader.
 hokusai-core = { workspace = true }
@@ -23,4 +24,3 @@ rayon = { workspace = true }
 
 [dev-dependencies]
 magicpic-cms = { workspace = true }
-serde_json = { workspace = true }

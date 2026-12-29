@@ -265,6 +265,8 @@ fn bad_files_are_refused_with_a_reason() {
         ("", "version 3"),
         ("{", ""),
         ("[]", "version 3"),
+        ("{}", "no brush settings"),
+        (r#"{"name":"some-other-file"}"#, "no brush settings"),
         (r#"{"version":2,"settings":{}}"#, "version 2"),
         (r#"{"version":3,"settings":{"opaque":{"base_value":1e999,"inputs":{}}}}"#, ""),
         (long_curve.as_str(), "more than 64"),

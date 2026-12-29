@@ -84,6 +84,14 @@ fn parse(text: &str) -> Result<Brush, String> {
     if !text.trim_start().starts_with('{') {
         return Err("not a MyPaint version 3 brush (older MyPaint brushes are not supported)".into());
     }
+    // hokusai fills in what is missing, so any JSON object would pass for a brush of all defaults.
+    #[derive(serde::Deserialize)]
+    struct Parts {
+        settings: Option<serde::de::IgnoredAny>,
+    }
+    if serde_json::from_str::<Parts>(text).map_err(|e| e.to_string())?.settings.is_none() {
+        return Err("it holds no brush settings".into());
+    }
     let mut brush = hokusai_brush::from_str(text).map_err(|e| e.to_string())?;
     if brush.version != 3 {
         return Err(format!("MyPaint brush version {} is not supported (version 3 is)", brush.version));
