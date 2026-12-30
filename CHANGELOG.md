@@ -4,6 +4,8 @@ Notable changes to MagicPic. Releases are cut as described in [`docs/releasing.m
 
 ## Unreleased
 
+## 0.25.0 - 2026-12-30
+
 - MyPaint brushes. A new MyPaint group in the Brushes panel holds 16 of them (watercolour, oil,
   acrylic, chalk, charcoal, pastel, smudge and more): they pick colour up from the canvas, vary it
   from dab to dab, and react to pressure, tilt and speed. Import Brushes… and File › Open take any
