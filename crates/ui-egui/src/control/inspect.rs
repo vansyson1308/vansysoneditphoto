@@ -20,15 +20,53 @@ fn context_entries(app: &MagicpicApp, menu: &crate::canvas_tool_menu::CanvasTool
     entries
 }
 
-/// Snapshot of everything on screen, addressable by id.
-pub fn inspect(app: &MagicpicApp, ctx: &egui::Context) -> Value {
-    let screen = ctx.content_rect();
+/// The open dialogs as `ui.inspect` lists them, the top-most last.
+fn dialog_list(app: &MagicpicApp) -> Vec<Value> {
     let mut dialogs: Vec<Value> =
         app.ui.dialogs.iter().map(|d| json!({"id": d.id, "kind": d.kind, "title": crate::dialogs::title(d), "fields": d.fields})).collect();
     if let Some((kind, fields)) = &app.ui.shell.dialog {
         dialogs.push(json!({"id": SHELL_DIALOG, "kind": kind, "title": crate::workspace_ui::title(kind), "fields": fields}));
     }
     dialogs.extend(crate::discard_ui::inspect(app));
+    dialogs
+}
+
+/// The modal in the way of a command, for its error (B4): the top-most dialog's `id`, `kind`,
+/// `title` and the `choices` a control client can answer it with, plus how to answer, so an agent
+/// needs no `ui.inspect` first. A full-window workspace (Camera Raw, Liquify…) has no dialog id:
+/// it is named by its command. None when nothing modal is open.
+pub fn blocking_modal(app: &MagicpicApp) -> Option<Value> {
+    if let Some(d) = dialog_list(app).pop() {
+        let id = d.get("id").cloned().unwrap_or(Value::Null);
+        let listed = d.get("fields").and_then(|f| f.get("choices")).filter(|c| c.is_array()).cloned();
+        let answer = match &listed {
+            Some(_) => format!("control_call ui.dialog.confirm {{\"dialog\": {id}, \"choice\": <one of choices>}}"),
+            None => format!("control_call ui.dialog.confirm {{\"dialog\": {id}}} to apply it, or ui.dialog.cancel {{\"dialog\": {id}}}"),
+        };
+        return Some(json!({
+            "id": id,
+            "kind": d.get("kind"),
+            "title": d.get("title"),
+            "choices": listed.unwrap_or_else(|| json!(["confirm", "cancel"])),
+            "answer": answer,
+        }));
+    }
+    let workspace = if app.camera_raw.is_some() { Some("filter.cameraRaw") } else { crate::distort_ui::modal_workspace(app) };
+    workspace.map(|command| {
+        json!({
+            "id": Value::Null,
+            "kind": "workspace",
+            "title": command,
+            "choices": Value::Null,
+            "answer": format!("a full-window workspace ({command}) is open: finish or cancel it with its `ui` requests through control_call ui.menu.invoke {{\"id\": \"{command}\", \"params\": {{\"ui\": {{...}}}}}} (docs/control-protocol.md)"),
+        })
+    })
+}
+
+/// Snapshot of everything on screen, addressable by id.
+pub fn inspect(app: &MagicpicApp, ctx: &egui::Context) -> Value {
+    let screen = ctx.content_rect();
+    let dialogs = dialog_list(app);
     // Last frame's task bar rect, unless the bar can't show now (hidden by `ui.set` before the
     // next draw).
     let task_bar_rect = app.ui.task_bar_shown.filter(|_| crate::crop_task_bar::eligible(app));

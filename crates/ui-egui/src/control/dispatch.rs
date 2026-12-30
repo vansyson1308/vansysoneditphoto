@@ -86,6 +86,22 @@ fn mode_menu_choose(app: &mut MagicpicApp, ctx: &egui::Context, label: &str) -> 
     ok(json!({"choice": label, "brushPicker": app.ui.brush_picker.is_some()}))
 }
 
+/// A refusal because a modal is open (B4): the error names the dialog (`id`, `kind`, `choices` and
+/// how to answer it, in ASCII) and the reply carries it as `dialog`, so an agent can answer at once
+/// without `ui.inspect`.
+pub(super) fn modal_err(app: &MagicpicApp, why: &str) -> Outcome {
+    let Some(d) = super::inspect::blocking_modal(app) else { return err(why) };
+    let ascii = |v: &Value| -> String { v.to_string().chars().map(|c| if c.is_ascii() { c } else { '?' }).collect() };
+    let message = format!(
+        "{why}: dialog {} (kind {}, choices {}). Answer it: {}",
+        ascii(&d["id"]),
+        ascii(&d["kind"]),
+        ascii(&d["choices"]),
+        d["answer"].as_str().unwrap_or_default()
+    );
+    Outcome::Done(json!({"ok": false, "error": message, "dialog": d}))
+}
+
 /// `engine.execute` and `ui.menu.invoke`: run command `command` (or `id`) with `params`, as the menu would or, for `engine.execute`, directly.
 fn execute_command(app: &mut MagicpicApp, ctx: &egui::Context, req: &ControlRequest) -> Outcome {
     let p = &req.params;
@@ -106,7 +122,7 @@ fn execute_command(app: &mut MagicpicApp, ctx: &egui::Context, req: &ControlRequ
         && app.discard.is_none()
         && !crate::crop_ui::blocks(app, id);
     if !continuation && !crate::menus::modal_allows(app, id) {
-        return err("command is unavailable while a modal dialog is open");
+        return modal_err(app, "command is unavailable while a modal dialog is open");
     }
     if let Some(authorize) = app.services.automation_command.as_ref()
         && let Err(error) = authorize(id, &params)

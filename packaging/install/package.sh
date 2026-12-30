@@ -6,7 +6,8 @@
 # <platform> is windows-x86_64, macos-aarch64, macos-x86_64 or linux-x86_64. The archive is
 # magicpic-<platform>.zip (Windows) or .tar.gz, with no version in the name so
 # releases/latest/download/<name> always works. It holds magicpic(.exe), magicpic-cli(.exe), the
-# licence files and NOTICE at its top level. Used by .github/workflows/agent-binaries.yml and by
+# licence files, NOTICE and CHANGELOG.md (which `magicpic-cli update` reads its `changes` from) at
+# its top level. Used by .github/workflows/agent-binaries.yml and by
 # packaging/install/test-installers.sh, so the installers are tested against the real layout.
 set -eu
 
@@ -27,7 +28,7 @@ for b in magicpic magicpic-cli; do
   cp "$bin_dir/$b$ext" "$stage/$b$ext"
   chmod +x "$stage/$b$ext"
 done
-cp "$root/LICENSE-MIT" "$root/LICENSE-APACHE" "$root/NOTICE" "$stage/"
+cp "$root/LICENSE-MIT" "$root/LICENSE-APACHE" "$root/NOTICE" "$root/CHANGELOG.md" "$stage/"
 
 mkdir -p "$out_dir"
 out_dir=$(cd "$out_dir" && pwd)
