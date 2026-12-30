@@ -315,6 +315,7 @@ fn lens_flare(p: &Value) -> FilterParams {
         center_y: f(p, "centerY", 0.5),
         lens: choice(p, "lens", "zoom", LENS_TYPES, LensType::Zoom),
         ghosts: p.get("ghosts").and_then(Value::as_bool).unwrap_or(true),
+        halo: p.get("halo").and_then(Value::as_bool).unwrap_or(true),
     }
 }
 
@@ -777,7 +778,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "filter.render.lensFlare",
             "Lens Flare…",
             ["Filter", "Render"],
-            r##"{"brightness":10..300=100,"centerX":0..1=0.5,"centerY":0..1=0.5,"lens":"zoom|prime35|prime105|moviePrime","ghosts":bool=true} (normalized centre: 0..1 is the canvas; agents and actions may pass values outside it, which place the flare off the canvas unclamped; ghosts false draws the core, its glow, streaks and rays only, without the reflection rings and discs across the frame)"##
+            r##"{"brightness":10..300=100,"centerX":0..1=0.5,"centerY":0..1=0.5,"lens":"zoom|prime35|prime105|moviePrime","ghosts":bool=true,"halo":bool=true} (normalized centre: 0..1 is the canvas; agents and actions may pass values outside it, which place the flare off the canvas unclamped; ghosts false draws the core, its glow, streaks and rays only, without the reflection rings and discs across the frame; halo false drops the big thin ring around the core: the core's glow and rays then fade out within 1.2 x brightness / 800 of the image width of the centre, so ghosts false with halo false is a clean sparkle of core and streaks)"##
         ),
         cmd!(
             "filter.render.lightingEffects",

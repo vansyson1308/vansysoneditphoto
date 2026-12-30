@@ -7,8 +7,10 @@ mod malloc_tuning;
 
 mod man_and_completions;
 mod orientation;
+mod powershell;
 mod psd_write_oracle;
 mod setup;
+mod update;
 
 /// Nextest archives relocate binaries; plain Cargo keeps the compile-time path valid.
 fn binary() -> std::ffi::OsString {

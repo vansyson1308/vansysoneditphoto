@@ -4323,10 +4323,13 @@ dependencies = [
  "magicpic-raw",
  "serde",
  "serde_json",
+ "sha2",
+ "sysinfo",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
  "toml_edit",
+ "windows",
  "winresource",
  "xtask",
 ]
